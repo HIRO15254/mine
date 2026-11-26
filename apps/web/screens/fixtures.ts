@@ -175,6 +175,7 @@ export const tasks: Task[] = [
 		title: "歯医者の予約を取る",
 	}),
 	task({
+		deadline: "2026-11-24",
 		id: "t-8",
 		startDate: "2026-11-20",
 		projectId: "p-dev",

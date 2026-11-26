@@ -32,6 +32,7 @@ export interface Screen {
 export const SCREENS: Screen[] = [
 	{ name: "today", path: "/" },
 	{ name: "tasks", path: "/tasks?view=today" },
+	{ name: "tasks-upcoming", path: "/tasks?view=upcoming" },
 	{
 		clip: true,
 		name: "task-editor",

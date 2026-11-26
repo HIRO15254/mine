@@ -42,6 +42,44 @@ describe("TaskRow", () => {
 		expect(screen.getByText("大学 / 研究")).toBeInTheDocument();
 	});
 
+	it("quiets a task that cannot start yet and says when it can", () => {
+		const { rerender } = render(
+			<TaskRow
+				onComplete={vi.fn()}
+				onOpen={vi.fn()}
+				projects={[]}
+				task={makeTask({
+					deadline: "2026-11-12",
+					startDate: "2026-11-08",
+					title: "申請を出す",
+				})}
+				today="2026-11-05"
+			/>
+		);
+
+		expect(screen.getByText("11月8日(日)から")).toBeInTheDocument();
+		expect(screen.getByText("申請を出す")).toHaveClass("text-muted-foreground");
+
+		rerender(
+			<TaskRow
+				onComplete={vi.fn()}
+				onOpen={vi.fn()}
+				projects={[]}
+				task={makeTask({
+					deadline: "2026-11-12",
+					startDate: "2026-11-05",
+					title: "申請を出す",
+				})}
+				today="2026-11-05"
+			/>
+		);
+
+		expect(screen.queryByText("今日から")).not.toBeInTheDocument();
+		expect(screen.getByText("申請を出す")).not.toHaveClass(
+			"text-muted-foreground"
+		);
+	});
+
 	it("completes and opens the task", async () => {
 		const onComplete = vi.fn();
 		const onOpen = vi.fn();

@@ -1,6 +1,7 @@
 import {
 	IconCalendarEvent,
 	IconCheck,
+	IconClockPlay,
 	IconFlag,
 	IconHourglass,
 	IconPlayerPlay,
@@ -41,6 +42,16 @@ const TONE_CLASS = {
 	later: "text-muted-foreground",
 } as const;
 
+/**
+ * The 最速実行可能日 when it is still ahead: such a task stays listed, but
+ * quieter, with the day it opens.
+ */
+function startsLater(task: Task, today: string): string | null {
+	return task.startDate !== null && task.startDate > today
+		? task.startDate
+		: null;
+}
+
 export function TaskRow({
 	isCompleting = false,
 	isSaving = false,
@@ -65,7 +76,9 @@ export function TaskRow({
 	today: string;
 }) {
 	const project = projects.find((p) => p.id === task.projectId);
+	const startsOn = startsLater(task, today);
 	const hasMeta =
+		startsOn ||
 		task.scheduledDate ||
 		task.deadline ||
 		task.recurrence ||
@@ -117,6 +130,7 @@ export function TaskRow({
 				<span
 					className={cn(
 						"desk:text-sm text-[length:var(--m-text-body)] leading-5",
+						startsOn && "text-muted-foreground",
 						isCompleting && "text-muted-foreground line-through"
 					)}
 				>
@@ -124,6 +138,12 @@ export function TaskRow({
 				</span>
 				{hasMeta && (
 					<span className="flex flex-wrap items-center gap-x-2.5 gap-y-0.5 text-muted-foreground text-xs">
+						{startsOn && (
+							<span className="inline-flex items-center gap-1">
+								<IconClockPlay aria-hidden className="size-3.5" />
+								{formatDay(startsOn, today)}から
+							</span>
+						)}
 						{task.scheduledDate && (
 							<span
 								className={cn(
