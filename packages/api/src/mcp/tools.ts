@@ -314,38 +314,77 @@ const listProjects = defineTool({
 const getTimer = defineTool({
 	name: "get_timer",
 	title: "計測中の記録",
-	description: "Shows what the timer is tracking now, if anything.",
+	description:
+		"Shows what the timer is tracking now, if anything. Its id works with update_time_entry, e.g. to move the start of the running entry.",
 	annotations: { readOnlyHint: true },
 	input: z.object({}),
-	run: (_input, env) => timerStatus(env.caller, env.now),
-});
-
-const startTimerTool = defineTool({
-	name: "start_timer",
-	title: "計測を始める",
-	description:
-		"Starts the timer, stopping any running entry. With taskId the description and project come from the task.",
-	annotations: {},
-	input: z.object({
-		description: entryDescription.optional(),
-		project: projectRef.optional(),
-		taskId: z.string().min(1).optional(),
-	}),
-	run: (input, env) => startTimer(env.caller, input, env.now),
-});
-
-const stopTimerTool = defineTool({
-	name: "stop_timer",
-	title: "計測を止める",
-	description: "Stops the running timer.",
-	annotations: { idempotentHint: true },
-	input: z.object({}),
-	run: (_input, env) => stopTimer(env.caller),
+	run: async (_input, env) => {
+		const [status, entry] = await Promise.all([
+			timerStatus(env.caller, env.now),
+			env.caller.time.current(),
+		]);
+		return entry ? { id: entry.id, ...status } : status;
+	},
 });
 
 const offsetDateTime = z.iso
 	.datetime({ offset: true })
 	.describe("ISO 8601 with offset, e.g. 2026-11-06T10:00:00+09:00");
+
+const startTimerTool = defineTool({
+	name: "start_timer",
+	title: "計測を始める",
+	description:
+		"Starts the timer, stopping any running entry. With taskId the description and project come from the task. start backdates it, e.g. 「30 分前から計測して」; a running entry then ends there.",
+	annotations: {},
+	input: z.object({
+		description: entryDescription.optional(),
+		project: projectRef.optional(),
+		start: offsetDateTime
+			.optional()
+			.describe("When it began, within the past week; now when omitted"),
+		taskId: z.string().min(1).optional(),
+	}),
+	run: ({ start, ...input }, env) =>
+		startTimer(
+			env.caller,
+			{ ...input, startedAt: start ? Date.parse(start) : undefined },
+			env.now
+		),
+});
+
+const stopTimerTool = defineTool({
+	name: "stop_timer",
+	title: "計測を止める",
+	description:
+		"Stops the running timer. end stops it at a time already past, for a timer left running, e.g. 「18 時に止めたことにして」.",
+	annotations: { idempotentHint: true },
+	input: z.object({
+		end: offsetDateTime
+			.optional()
+			.describe("When it ended, after its start; now when omitted"),
+	}),
+	run: (input, env) =>
+		stopTimer(env.caller, input.end ? Date.parse(input.end) : undefined),
+});
+
+type Entry = Awaited<ReturnType<Caller["time"]["create"]>>;
+
+/** An entry as Claude reads it: local times, project path and its id. */
+function describeEntry(entry: Entry, projects: Project[], env: ToolEnv) {
+	return compact({
+		billable: entry.billable,
+		description: entry.description,
+		duration: formatDuration((entry.endedAt ?? env.now) - entry.startedAt),
+		end: entry.endedAt
+			? formatLocalTime(entry.endedAt, env.timeZone)
+			: "計測中",
+		id: entry.id,
+		project: projectPath(projects, entry.projectId),
+		start: formatLocalTime(entry.startedAt, env.timeZone),
+		taskId: entry.taskId,
+	});
+}
 
 const addTimeEntry = defineTool({
 	name: "add_time_entry",
@@ -373,17 +412,52 @@ const addTimeEntry = defineTool({
 			startedAt: Date.parse(input.start),
 			taskId: input.taskId,
 		});
-		return {
-			added: compact({
-				description: entry.description,
-				duration: formatDuration(
-					(entry.endedAt ?? entry.startedAt) - entry.startedAt
-				),
-				end: entry.endedAt && formatLocalTime(entry.endedAt, env.timeZone),
-				project: projectPath(projects, entry.projectId),
-				start: formatLocalTime(entry.startedAt, env.timeZone),
-			}),
-		};
+		return { added: describeEntry(entry, projects, env) };
+	},
+});
+
+const updateTimeEntry = defineTool({
+	name: "update_time_entry",
+	title: "記録を変更",
+	description:
+		"Changes a time entry found with time_report or get_timer. Only the given fields change; project null removes its project, taskId null unlinks its task. end on the running entry stops it there.",
+	annotations: { idempotentHint: true },
+	input: z.object({
+		billable: z.boolean().optional(),
+		description: entryDescription.optional(),
+		end: offsetDateTime.optional(),
+		id: z.string().min(1),
+		project: projectRef.nullish(),
+		start: offsetDateTime.optional(),
+		taskId: z.string().min(1).nullish(),
+	}),
+	run: async (input, env) => {
+		const projects = await env.caller.project.list();
+		const entry = await env.caller.time.update({
+			billable: input.billable,
+			description: input.description,
+			endedAt: input.end ? Date.parse(input.end) : undefined,
+			id: input.id,
+			projectId: input.project
+				? resolveProject(projects, input.project).id
+				: input.project,
+			startedAt: input.start ? Date.parse(input.start) : undefined,
+			taskId: input.taskId,
+		});
+		return { updated: describeEntry(entry, projects, env) };
+	},
+});
+
+const deleteTimeEntry = defineTool({
+	name: "delete_time_entry",
+	title: "記録を削除",
+	description:
+		"Deletes a time entry found with time_report or get_timer, e.g. a duplicate or a timer left running by mistake. Cannot be undone.",
+	annotations: { destructiveHint: true, idempotentHint: true },
+	input: z.object({ id: z.string().min(1) }),
+	run: async (input, env) => {
+		await env.caller.time.delete({ id: input.id });
+		return { deleted: input.id, text: "記録を削除しました" };
 	},
 });
 
@@ -402,7 +476,7 @@ const timeReport = defineTool({
 	name: "time_report",
 	title: "記録の集計",
 	description:
-		"Totals tracked time per project and per day for a date range (inclusive), with billable amounts in yen. Lists entries when the range is 62 days or less.",
+		"Totals tracked time per project and per day for a date range (inclusive), with billable amounts in yen. Lists entries (newest first, at most 100) with their ids when the range is 62 days or less; change or delete one with update_time_entry or delete_time_entry.",
 	annotations: { readOnlyHint: true },
 	input: z.object({ from: day, to: day.optional() }),
 	run: async (input, env) => {
@@ -421,20 +495,9 @@ const timeReport = defineTool({
 				day: item.day,
 				total: formatDuration(item.durationMs),
 			})),
-			entries: entries.slice(0, MAX_ENTRIES).map((entry) =>
-				compact({
-					billable: entry.billable,
-					description: entry.description,
-					duration: formatDuration(
-						(entry.endedAt ?? env.now) - entry.startedAt
-					),
-					end: entry.endedAt
-						? formatLocalTime(entry.endedAt, env.timeZone)
-						: "計測中",
-					project: projectPath(projects, entry.projectId),
-					start: formatLocalTime(entry.startedAt, env.timeZone),
-				})
-			),
+			entries: entries
+				.slice(0, MAX_ENTRIES)
+				.map((entry) => describeEntry(entry, projects, env)),
 			projects: summary.projects.map((item) =>
 				compact({
 					amountYen: item.amount,
@@ -699,6 +762,8 @@ export const TOOLS: Tool[] = [
 	startTimerTool,
 	stopTimerTool,
 	addTimeEntry,
+	updateTimeEntry,
+	deleteTimeEntry,
 	timeReport,
 	listEvents,
 	addEvent,

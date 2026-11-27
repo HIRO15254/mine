@@ -66,7 +66,7 @@ export const startInputSchema = z.object({
 
 export async function startTimer(
 	caller: Caller,
-	input: z.infer<typeof startInputSchema>,
+	input: z.infer<typeof startInputSchema> & { startedAt?: number },
 	now: number
 ): Promise<TimerStatus> {
 	let projectId = input.projectId;
@@ -76,13 +76,17 @@ export async function startTimer(
 	await caller.time.start({
 		description: input.description,
 		projectId,
+		startedAt: input.startedAt,
 		taskId: input.taskId,
 	});
 	return timerStatus(caller, now);
 }
 
-export async function stopTimer(caller: Caller) {
-	const stopped = await caller.time.stop();
+/** Stops the timer now, or at `endedAt` (epoch ms) for one left running. */
+export async function stopTimer(caller: Caller, endedAt?: number) {
+	const stopped = await caller.time.stop(
+		endedAt === undefined ? undefined : { endedAt }
+	);
 	if (!stopped) {
 		return { stopped: false, text: "計測していません" };
 	}

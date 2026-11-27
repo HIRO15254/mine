@@ -119,13 +119,19 @@ async function runningEntry(ctx: Db, userId: string) {
 	return row ?? null;
 }
 
-/** Stops the running entry; a start time in the future is pulled back. */
-async function stopRunning(ctx: Db, userId: string, now: number) {
+/**
+ * Stops the running entry, at `at` when given (a time already past, after
+ * the start). Without it a start time in the future is pulled back.
+ */
+async function stopRunning(ctx: Db, userId: string, now: number, at?: number) {
 	const current = await runningEntry(ctx, userId);
 	if (!current) {
 		return null;
 	}
-	const endedAt = Math.max(now, current.startedAt);
+	if (at !== undefined && (at <= current.startedAt || at > now)) {
+		badRequest("endedAt must be after the start and not in the future");
+	}
+	const endedAt = at ?? Math.max(now, current.startedAt);
 	await ctx.db.update(timeEntry).set({ endedAt }).where(running(userId));
 	return toEntry({ ...current, endedAt });
 }
@@ -206,9 +212,12 @@ export const timeRouter = router({
 			return toEntry({ ...row, createdAt: new Date(now) });
 		}),
 
-	stop: protectedProcedure.mutation(({ ctx }) =>
-		stopRunning(ctx, ctx.session.user.id, ctx.now())
-	),
+	/** Stops the timer now, or at `endedAt` for a timer left running. */
+	stop: protectedProcedure
+		.input(z.object({ endedAt: instant.optional() }).optional())
+		.mutation(({ ctx, input }) =>
+			stopRunning(ctx, ctx.session.user.id, ctx.now(), input?.endedAt)
+		),
 
 	/** Entries that overlap [from, to), newest first. */
 	list: protectedProcedure

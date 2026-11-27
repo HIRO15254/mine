@@ -246,6 +246,83 @@ describe("MCP tools", () => {
 		expect(backwards.isError).toBe(true);
 	});
 
+	it("backdates, stops at a past time, fixes and deletes entries", async () => {
+		const { call } = await setup();
+		// 2026-11-06 09:00 to 10:00 in Tokyo; the clock says 10:00.
+		const started = await call("start_timer", {
+			description: "資料づくり",
+			start: "2026-11-06T09:00:00+09:00",
+		});
+		expect(started.data).toMatchObject({ elapsed: "1:00", running: true });
+		const timer = await call("get_timer");
+		expect(timer.data.id).toEqual(expect.any(String));
+
+		const early = await call("stop_timer", {
+			end: "2026-11-06T08:00:00+09:00",
+		});
+		expect(early.isError).toBe(true);
+		const future = await call("stop_timer", {
+			end: "2026-11-06T11:00:00+09:00",
+		});
+		expect(future.isError).toBe(true);
+		const stopped = await call("stop_timer", {
+			end: "2026-11-06T09:45:00+09:00",
+		});
+		expect(stopped.data).toMatchObject({ durationMinutes: 45, stopped: true });
+
+		const report = await call("time_report", { from: "2026-11-06" });
+		const [entry] = report.data.entries;
+		expect(entry).toMatchObject({
+			end: "2026-11-06 09:45",
+			id: timer.data.id,
+			start: "2026-11-06 09:00",
+		});
+
+		const fixed = await call("update_time_entry", {
+			description: "論文",
+			id: entry.id,
+			project: "研究",
+			start: "2026-11-06T09:15:00+09:00",
+		});
+		expect(fixed.data.updated).toMatchObject({
+			description: "論文",
+			duration: "0:30",
+			project: "大学 / 研究",
+			start: "2026-11-06 09:15",
+		});
+		const cleared = await call("update_time_entry", {
+			billable: false,
+			id: entry.id,
+			project: null,
+		});
+		expect(cleared.data.updated).not.toHaveProperty("project");
+		expect(cleared.data.updated.billable).toBe(false);
+		const backwards = await call("update_time_entry", {
+			end: "2026-11-06T09:00:00+09:00",
+			id: entry.id,
+		});
+		expect(backwards.isError).toBe(true);
+
+		// A timer left running is stopped by giving it an end.
+		await call("start_timer", { start: "2026-11-06T09:50:00+09:00" });
+		const running = (await call("get_timer")).data.id as string;
+		const ended = await call("update_time_entry", {
+			end: "2026-11-06T09:55:00+09:00",
+			id: running,
+		});
+		expect(ended.data.updated.end).toBe("2026-11-06 09:55");
+		expect((await call("get_timer")).data).toMatchObject({ running: false });
+
+		const deleted = await call("delete_time_entry", { id: running });
+		expect(deleted.data).toMatchObject({ deleted: running });
+		const after = await call("time_report", { from: "2026-11-06" });
+		expect(after.data.entries.map((item: { id: string }) => item.id)).toEqual([
+			entry.id,
+		]);
+		const again = await call("delete_time_entry", { id: running });
+		expect(again).toMatchObject({ isError: true, text: "Entry not found" });
+	});
+
 	it("lists projects and labels", async () => {
 		const { call } = await setup();
 		expect((await call("list_projects")).data).toEqual({

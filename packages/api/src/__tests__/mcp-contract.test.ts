@@ -24,6 +24,7 @@ const DOCS = path.resolve(
 );
 
 interface Seed {
+	entryId: string;
 	taskId: string;
 }
 
@@ -42,6 +43,7 @@ const MINIMAL: Record<string, (seed: Seed) => Record<string, unknown>> = {
 	complete_task: ({ taskId }) => ({ id: taskId }),
 	delete_event: () => ({ calendarId: "primary", id: "e1" }),
 	delete_task: ({ taskId }) => ({ id: taskId }),
+	delete_time_entry: ({ entryId }) => ({ id: entryId }),
 	get_timer: () => ({}),
 	list_events: () => ({ from: "2026-11-06" }),
 	list_projects: () => ({}),
@@ -53,6 +55,7 @@ const MINIMAL: Record<string, (seed: Seed) => Record<string, unknown>> = {
 	time_report: () => ({ from: "2026-11-06" }),
 	update_event: () => ({ calendarId: "primary", id: "e1" }),
 	update_task: ({ taskId }) => ({ id: taskId }),
+	update_time_entry: ({ entryId }) => ({ id: entryId }),
 };
 
 /**
@@ -76,6 +79,7 @@ const UNKNOWN: Record<string, Record<string, unknown>> = {
 	},
 	complete_task: { id: "missing" },
 	delete_task: { id: "missing" },
+	delete_time_entry: { id: "missing" },
 	report_thread_status: {
 		project: "無いプロジェクト",
 		status: "working",
@@ -83,6 +87,7 @@ const UNKNOWN: Record<string, Record<string, unknown>> = {
 	},
 	start_timer: { project: "無いプロジェクト" },
 	update_task: { id: "missing", title: "変更" },
+	update_time_entry: { description: "変更", id: "missing" },
 };
 
 async function setup() {
@@ -93,6 +98,10 @@ async function setup() {
 		timeZone: "Asia/Tokyo",
 	};
 	const task = await app.caller.task.create({ title: "レポートを書く" });
+	const entry = await app.caller.time.create({
+		endedAt: NOW - 30 * 60_000,
+		startedAt: NOW - 60 * 60_000,
+	});
 	const call = async (name: string, args: Record<string, unknown>) => {
 		const reply = (await handleMcp(
 			JSON.stringify({
@@ -119,7 +128,7 @@ async function setup() {
 				n: number;
 			}
 		).n;
-	return { call, seed: { taskId: task.id }, writes };
+	return { call, seed: { entryId: entry.id, taskId: task.id }, writes };
 }
 
 const tools = listTools();

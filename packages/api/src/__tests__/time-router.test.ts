@@ -54,6 +54,23 @@ describe("time router", () => {
 		await expect(me.time.stop()).resolves.toBeNull();
 	});
 
+	it("stops a timer left running at a time already past", async () => {
+		const { clock, me } = await setup();
+		await me.time.start({ description: "報告書" });
+		clock.now += 3 * HOUR;
+
+		await expect(me.time.stop({ endedAt: NOV5 })).rejects.toThrow(
+			"endedAt must be after the start"
+		);
+		await expect(me.time.stop({ endedAt: clock.now + HOUR })).rejects.toThrow(
+			"not in the future"
+		);
+		await expect(me.time.stop({ endedAt: NOV5 + HOUR })).resolves.toMatchObject(
+			{ endedAt: NOV5 + HOUR }
+		);
+		await expect(me.time.current()).resolves.toBeNull();
+	});
+
 	it("never leaves two timers running", async () => {
 		const { me, sqlite } = await setup();
 
