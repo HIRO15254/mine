@@ -51,7 +51,7 @@
     "@types/bun": "catalog:",
     "@vitest/coverage-istanbul": "catalog:",
     "husky": "^9.1.7",
-    "lint-staged": "^16.4.0",
+    "lint-staged": "^17.6.3",
     "typescript": "catalog:",
     "ultracite": "7.4.3",
     "vitest": "catalog:",
