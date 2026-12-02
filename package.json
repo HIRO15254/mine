@@ -14,7 +14,7 @@
       "@trpc/server": "11.35.2",
       "@trpc/client": "11.35.2",
       "drizzle-orm": "0.45.4",
-      "better-auth": "1.6.0",
+      "better-auth": "1.6.35",
       "@trpc/tanstack-react-query": "11.35.2",
       "vitest": "5.1.2",
       "@vitest/coverage-istanbul": "5.1.2",
