@@ -18,7 +18,7 @@
       "@trpc/tanstack-react-query": "11.35.2",
       "vitest": "4.1.2",
       "@vitest/coverage-istanbul": "4.1.2",
-      "wrangler": "4.160.1"
+      "wrangler": "4.170.0"
     }
   },
   "type": "module",
