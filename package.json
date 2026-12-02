@@ -16,8 +16,8 @@
       "drizzle-orm": "0.45.4",
       "better-auth": "1.6.0",
       "@trpc/tanstack-react-query": "11.35.2",
-      "vitest": "4.1.2",
-      "@vitest/coverage-istanbul": "4.1.2",
+      "vitest": "5.1.2",
+      "@vitest/coverage-istanbul": "5.1.2",
       "wrangler": "4.170.0"
     }
   },
