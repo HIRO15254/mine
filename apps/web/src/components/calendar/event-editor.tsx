@@ -1,5 +1,5 @@
-import { PROJECT_EVENT_COLOR } from "@mine/api/google/colors";
 import { IconCopy, IconExternalLink, IconRepeat } from "@tabler/icons-react";
+import { useQuery } from "@tanstack/react-query";
 import { type FormEvent, useId, useState } from "react";
 import { toast } from "sonner";
 
@@ -15,21 +15,33 @@ import { NativeSelect } from "@/components/ui/native-select/native-select";
 import { Switch } from "@/components/ui/switch/switch";
 import { Textarea } from "@/components/ui/textarea/textarea";
 import { useControlSize } from "@/hooks/use-media-query";
-import { type DisplayEvent, parseDayKey } from "@/lib/calendar-time";
+import { useToday } from "@/hooks/use-today";
+import {
+	type DisplayEvent,
+	dayKey,
+	formatClock,
+	formatDayLabel,
+	parseDayKey,
+} from "@/lib/calendar-time";
+import { type EventEntry, readEventEntry } from "@/lib/event-entry";
 import type { Project } from "@/lib/tasks";
 import { combineDayAndTime, currentTimeZone, formatDuration } from "@/lib/time";
+import { trpc } from "@/lib/trpc";
 import { cn } from "@/lib/utils";
 
 import { connectGoogle, isCalendarNotConnected } from "./calendar-status";
 import { EventColorPicker } from "./event-color-picker";
 import {
+	applyEntry,
 	draftFromEvent,
 	type EventDraft,
 	type EventRepeat,
 	type EventSeed,
 	eventFields,
 	moveStart,
+	withProject,
 } from "./event-draft";
+import { EventTitleInput, type RecentEvent } from "./event-title-input";
 import { PlaceInput } from "./place-input";
 import {
 	eventErrorMessage,
@@ -120,25 +132,56 @@ export function repeatChoices(
 }
 
 /**
- * A new project for the draft. The color follows the project, as long as
- * the person has not picked one of their own.
+ * A title entered before, picked from the suggestions: its location, color,
+ * project and length fill what the draft does not have yet.
  */
-export function withProject(
+export function withRecent(
 	draft: EventDraft,
-	projectId: string | null,
-	projects: Project[]
+	recent: RecentEvent,
+	title: string
 ): EventDraft {
-	const colorOf = (id: string | null) => {
-		const project = projects.find((item) => item.id === id);
-		return project ? PROJECT_EVENT_COLOR[project.color] : null;
-	};
-	const followsProject =
-		draft.colorId === null || draft.colorId === colorOf(draft.projectId);
-	return {
+	const next: EventDraft = {
 		...draft,
-		colorId: followsProject ? colorOf(projectId) : draft.colorId,
-		projectId,
+		colorId: draft.colorId ?? recent.colorId,
+		location: draft.location.trim() ? draft.location : (recent.location ?? ""),
+		projectId: draft.projectId ?? recent.projectId,
+		title,
 	};
+	const start = combineDayAndTime(draft.startDay, draft.startTime);
+	if (draft.allDay || recent.minutes === null || start === null) {
+		return next;
+	}
+	const end = new Date(start + recent.minutes * 60_000);
+	return {
+		...next,
+		endDay: dayKey(end),
+		endTime: formatClock(end.getTime()),
+	};
+}
+
+/** What saving does with the title's shorthand, in a few words. */
+function entrySummary(
+	entry: EventEntry,
+	draft: EventDraft,
+	projects: Project[]
+): string | null {
+	const parts: string[] = [];
+	if (entry.day) {
+		const day = parseDayKey(draft.startDay);
+		parts.push(day ? formatDayLabel(day) : draft.startDay);
+	}
+	if (entry.startTime) {
+		parts.push(
+			entry.endTime ? `${draft.startTime}–${draft.endTime}` : draft.startTime
+		);
+	}
+	if (entry.projectId) {
+		const project = projects.find((item) => item.id === entry.projectId);
+		if (project) {
+			parts.push(`#${project.name}`);
+		}
+	}
+	return parts.length > 0 ? parts.join("・") : null;
 }
 
 /** How long the draft lasts, for the line under its times. */
@@ -151,6 +194,88 @@ function draftLength(draft: EventDraft): string | null {
 	return start !== null && end !== null && end > start
 		? formatDuration(end - start)
 		: null;
+}
+
+/**
+ * The title's shorthand: the draft as saving will send it, a line saying
+ * what the shorthand does, and where it stands in the title. Read only once
+ * the title was changed, so an event's own title such as "定例 10:00" stays.
+ */
+function useTitleShorthand(
+	draft: EventDraft,
+	originalTitle: string,
+	projects: Project[]
+) {
+	const today = useToday();
+	const read = readEventEntry(draft.title, { projects, today });
+	if (draft.title === originalTitle || read.tokens.length === 0) {
+		return { applied: draft, summary: null, tokens: [] };
+	}
+	const applied = applyEntry(draft, read.entry, projects);
+	return {
+		applied,
+		summary: entrySummary(read.entry, applied, projects),
+		tokens: read.tokens,
+	};
+}
+
+/** Delete, copy and open in Google, for an event that exists. */
+function EventActions({
+	event,
+	isDeleting,
+	onDelete,
+	onDuplicate,
+}: {
+	event: DisplayEvent;
+	isDeleting: boolean;
+	onDelete: () => void;
+	onDuplicate?: () => void;
+}) {
+	const size = useControlSize();
+	return (
+		<div className="flex flex-wrap items-center gap-2">
+			<ConfirmDeleteButton disabled={isDeleting} onConfirm={onDelete} />
+			{onDuplicate ? (
+				<Button onClick={onDuplicate} size={size} type="button" variant="ghost">
+					<IconCopy aria-hidden />
+					複製
+				</Button>
+			) : null}
+			{event.htmlLink ? (
+				<a
+					className={cn(
+						buttonVariants({ size, variant: "ghost" }),
+						"no-underline"
+					)}
+					href={event.htmlLink}
+					rel="noopener"
+					target="_blank"
+				>
+					<IconExternalLink aria-hidden />
+					Google で開く
+				</a>
+			) : null}
+		</div>
+	);
+}
+
+/** Why saving failed, with a way to reconnect Google when that helps. */
+function SaveError({ error, message }: { error: unknown; message: string }) {
+	return (
+		<div className="flex flex-wrap items-center gap-2">
+			<FieldError>{message}</FieldError>
+			{isCalendarNotConnected(error) ? (
+				<Button
+					onClick={() => connectGoogle()}
+					size="sm"
+					type="button"
+					variant="outline"
+				>
+					連携し直す
+				</Button>
+			) : null}
+		</div>
+	);
 }
 
 export function EventEditor({
@@ -170,6 +295,11 @@ export function EventEditor({
 	seed: EventSeed;
 }) {
 	const { projects } = useTaskContext();
+	const recent = useQuery({
+		...trpc.calendar.recentEvents.queryOptions(),
+		retry: false,
+		staleTime: 10 * 60_000,
+	});
 	const formId = useId();
 	const size = useControlSize();
 	const [draft, setDraft] = useState<EventDraft>(() =>
@@ -190,9 +320,15 @@ export function EventEditor({
 	const set = <K extends keyof EventDraft>(key: K, value: EventDraft[K]) =>
 		setDraft((current) => ({ ...current, [key]: value }));
 
+	const { applied, summary, tokens } = useTitleShorthand(
+		draft,
+		event?.title ?? "",
+		projects
+	);
+
 	const submit = (formEvent: FormEvent) => {
 		formEvent.preventDefault();
-		const fields = eventFields(draft, currentTimeZone());
+		const fields = eventFields(applied, currentTimeZone());
 		if (fields.error !== undefined) {
 			setError(null);
 			setMessage(fields.error);
@@ -208,7 +344,7 @@ export function EventEditor({
 			);
 		} else {
 			create.mutate(
-				{ ...fields, calendarId: draft.calendarId },
+				{ ...fields, calendarId: applied.calendarId },
 				{
 					onSuccess: () => {
 						toast.success("予定を追加しました");
@@ -241,40 +377,15 @@ export function EventEditor({
 		<FormSheet
 			extraActions={
 				event && (
-					<div className="flex flex-wrap items-center gap-2">
-						<ConfirmDeleteButton
-							disabled={changes.isDeleting}
-							onConfirm={() => {
-								changes.erase(event);
-								close();
-							}}
-						/>
-						{onDuplicate ? (
-							<Button
-								onClick={() => onDuplicate(draft)}
-								size={size}
-								type="button"
-								variant="ghost"
-							>
-								<IconCopy aria-hidden />
-								複製
-							</Button>
-						) : null}
-						{event.htmlLink ? (
-							<a
-								className={cn(
-									buttonVariants({ size, variant: "ghost" }),
-									"no-underline"
-								)}
-								href={event.htmlLink}
-								rel="noopener"
-								target="_blank"
-							>
-								<IconExternalLink aria-hidden />
-								Google で開く
-							</a>
-						) : null}
-					</div>
+					<EventActions
+						event={event}
+						isDeleting={changes.isDeleting}
+						onDelete={() => {
+							changes.erase(event);
+							close();
+						}}
+						onDuplicate={onDuplicate && (() => onDuplicate(draft))}
+					/>
 				)
 			}
 			formId={formId}
@@ -285,16 +396,27 @@ export function EventEditor({
 		>
 			<form className="flex flex-col gap-4" id={formId} onSubmit={submit}>
 				<Field htmlFor={ids.title} label="タイトル">
-					<Input
-						autoComplete="off"
+					<EventTitleInput
 						autoFocus={!event}
 						id={ids.title}
-						onChange={(change) => set("title", change.target.value)}
-						placeholder="予定の名前"
-						size={size}
+						onChange={(value) => set("title", value)}
+						onPickRecent={(item, text) =>
+							setDraft((current) => withRecent(current, item, text))
+						}
+						projects={projects}
+						recent={recent.data ?? []}
+						tokens={tokens}
 						value={draft.title}
 					/>
 				</Field>
+				{summary ? (
+					<p
+						className="m-0 -mt-2 text-success text-xs"
+						data-slot="title-shorthand"
+					>
+						保存すると {summary}
+					</p>
+				) : null}
 				{event && calendarName ? (
 					<p className="m-0 text-muted-foreground text-xs">
 						カレンダー: {calendarName}
@@ -473,21 +595,7 @@ export function EventEditor({
 						繰り返しの予定です。変更と削除はこの回だけに反映されます。
 					</p>
 				) : null}
-				{message && (
-					<div className="flex flex-wrap items-center gap-2">
-						<FieldError>{message}</FieldError>
-						{isCalendarNotConnected(error) ? (
-							<Button
-								onClick={() => connectGoogle()}
-								size="sm"
-								type="button"
-								variant="outline"
-							>
-								連携し直す
-							</Button>
-						) : null}
-					</div>
-				)}
+				{message ? <SaveError error={error} message={message} /> : null}
 			</form>
 		</FormSheet>
 	);

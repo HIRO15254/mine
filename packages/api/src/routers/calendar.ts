@@ -28,6 +28,56 @@ import { protectedProcedure, router } from "../index";
 import { assertProject } from "../projects/owned";
 import { MAX_LIST_SPAN } from "../time/schema";
 
+const DAY_MS = 86_400_000;
+/** How far back and ahead the title suggestions look. */
+const RECENT_BACK_MS = 183 * DAY_MS;
+const RECENT_AHEAD_MS = 62 * DAY_MS;
+/** The most titles suggested from. */
+const MAX_RECENT = 300;
+
+/** Past events folded to one entry per title; see `calendar.recentEvents`. */
+export function recentEntries(events: CalendarEvent[]) {
+	const byTitle = new Map<
+		string,
+		{ count: number; event: CalendarEvent; lastStart: number }
+	>();
+	for (const event of events) {
+		const title = event.title.trim();
+		if (!title) {
+			continue;
+		}
+		const key = title.toLocaleLowerCase("ja");
+		const start = Date.parse(event.start);
+		const seen = byTitle.get(key);
+		if (!seen) {
+			byTitle.set(key, { count: 1, event, lastStart: start });
+			continue;
+		}
+		seen.count += 1;
+		if (start > seen.lastStart) {
+			seen.event = event;
+			seen.lastStart = start;
+		}
+	}
+	return [...byTitle.values()]
+		.sort((a, b) => b.count - a.count || b.lastStart - a.lastStart)
+		.slice(0, MAX_RECENT)
+		.map(({ count, event }) => ({
+			allDay: event.allDay,
+			colorId: event.colorId,
+			count,
+			location: event.location,
+			/** Minutes a timed event lasted; null for all-day ones. */
+			minutes: event.allDay
+				? null
+				: Math.round(
+						(Date.parse(event.end) - Date.parse(event.start)) / 60_000
+					),
+			projectId: event.projectId,
+			title: event.title.trim(),
+		}));
+}
+
 /** Shown to the web client so it can offer to reconnect Google. */
 export const CALENDAR_NOT_CONNECTED = "GOOGLE_CALENDAR_NOT_CONNECTED";
 
@@ -219,6 +269,31 @@ export const calendarRouter = router({
 				client.patchEvent(calendar, event, changes)
 			);
 		}),
+
+	/**
+	 * What the user has entered before, for the title's suggestions: each
+	 * title once (most used first), with the location, color, project and
+	 * length it last had. Read from the writable calendars over the last
+	 * half year and the coming two months.
+	 */
+	recentEvents: protectedProcedure.query(({ ctx }) =>
+		withGoogle(ctx, async (client) => {
+			const now = ctx.now();
+			const range = {
+				timeMax: new Date(now + RECENT_AHEAD_MS).toISOString(),
+				timeMin: new Date(now - RECENT_BACK_MS).toISOString(),
+			};
+			const calendars = (
+				await calendarsWithVisibility(ctx, ctx.session.user.id, client)
+			).filter((calendar) => calendar.writable);
+			const events = (
+				await Promise.all(
+					calendars.map((calendar) => client.listEvents(calendar.id, range))
+				)
+			).flat();
+			return recentEntries(events);
+		})
+	),
 
 	/**
 	 * Places matching what is typed in an event's location, from Google Maps.

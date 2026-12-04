@@ -2,7 +2,9 @@ import { describe, expect, it } from "vitest";
 
 import type { DisplayEvent } from "@/lib/calendar-time";
 
+import { makeProject } from "../../../__tests__/task-fixtures";
 import {
+	applyEntry,
 	daysBetween,
 	draftFromEvent,
 	eventFields,
@@ -255,5 +257,53 @@ describe("moving events", () => {
 			)
 		).toEqual({ allDay: true, end: "2026-11-10", start: "2026-11-09" });
 		expect(daysBetween("2026-10-30", "2026-11-02")).toBe(3);
+	});
+});
+
+describe("applyEntry", () => {
+	const projects = [makeProject({ color: "chart-4", id: "lab", name: "研究" })];
+	const base = {
+		...draftFromEvent(null, seed),
+		title: "ゼミ 明日 10:00 #研究",
+	};
+
+	it("moves the event to the day and time named, keeping its length", () => {
+		expect(
+			applyEntry(
+				base,
+				{
+					day: "2026-11-11",
+					projectId: "lab",
+					startTime: "10:00",
+					title: "ゼミ",
+				},
+				projects
+			)
+		).toMatchObject({
+			colorId: "11",
+			endDay: "2026-11-11",
+			endTime: "11:00",
+			projectId: "lab",
+			startDay: "2026-11-11",
+			startTime: "10:00",
+			title: "ゼミ",
+		});
+	});
+
+	it("takes the end of a range, past midnight on the next day", () => {
+		expect(
+			applyEntry(base, { endTime: "01:00", startTime: "23:00", title: "x" }, [])
+		).toMatchObject({
+			endDay: "2026-11-11",
+			endTime: "01:00",
+			startTime: "23:00",
+		});
+	});
+
+	it("turns an all-day draft into a timed one when a time is given", () => {
+		const allDay = { ...base, allDay: true };
+		expect(
+			applyEntry(allDay, { startTime: "09:30", title: "x" }, [])
+		).toMatchObject({ allDay: false, startTime: "09:30" });
 	});
 });

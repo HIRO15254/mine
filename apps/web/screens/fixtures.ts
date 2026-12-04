@@ -512,6 +512,7 @@ const doneInRange = (input: unknown) => {
 export const queries: Record<string, (input: unknown) => unknown> = {
 	"calendar.calendars": () => calendars,
 	"calendar.places": () => ({ available: true, places: [] }),
+	"calendar.recentEvents": () => [],
 	"calendar.events": (input) => {
 		const { max, min } = timedRange(input);
 		return {

@@ -1,4 +1,7 @@
-import type { EventColorId } from "@mine/api/google/colors";
+import {
+	type EventColorId,
+	PROJECT_EVENT_COLOR,
+} from "@mine/api/google/colors";
 import type { RouterInputs } from "@mine/api/routers/index";
 
 import {
@@ -10,6 +13,8 @@ import {
 	startOfDay,
 } from "@/lib/calendar-time";
 import { formatTime } from "@/lib/day-grid";
+import type { EventEntry } from "@/lib/event-entry";
+import type { Project } from "@/lib/tasks";
 import { combineDayAndTime } from "@/lib/time";
 
 export type EventTiming = RouterInputs["calendar"]["createEvent"]["when"];
@@ -293,4 +298,62 @@ export function daysBetween(from: string, to: string): number {
 	const a = parseDayKey(from);
 	const b = parseDayKey(to);
 	return a && b ? Math.round((b.getTime() - a.getTime()) / DAY) : 0;
+}
+
+/**
+ * A new project for the draft. The color follows the project, as long as
+ * the person has not picked one of their own.
+ */
+export function withProject(
+	draft: EventDraft,
+	projectId: string | null,
+	projects: Project[]
+): EventDraft {
+	const colorOf = (id: string | null) => {
+		const project = projects.find((item) => item.id === id);
+		return project ? PROJECT_EVENT_COLOR[project.color] : null;
+	};
+	const followsProject =
+		draft.colorId === null || draft.colorId === colorOf(draft.projectId);
+	return {
+		...draft,
+		colorId: followsProject ? colorOf(projectId) : draft.colorId,
+		projectId,
+	};
+}
+
+/**
+ * The draft with what the title's shorthand names: the day and the time move
+ * the event (keeping its length unless a range gives the end), the project
+ * brings its color, and the title keeps only the other words.
+ */
+export function applyEntry(
+	draft: EventDraft,
+	entry: EventEntry,
+	projects: Project[]
+): EventDraft {
+	let next: EventDraft = { ...draft, title: entry.title };
+	if (entry.day) {
+		next = moveStart(next, { startDay: entry.day });
+	}
+	if (entry.startTime) {
+		next = moveStart(
+			{ ...next, allDay: false },
+			{ startTime: entry.startTime }
+		);
+	}
+	if (entry.startTime && entry.endTime) {
+		next = {
+			...next,
+			endDay:
+				entry.endTime > entry.startTime
+					? next.startDay
+					: shiftDay(next.startDay, 1),
+			endTime: entry.endTime,
+		};
+	}
+	if (entry.projectId) {
+		next = withProject(next, entry.projectId, projects);
+	}
+	return next;
 }

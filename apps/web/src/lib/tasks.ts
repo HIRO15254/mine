@@ -118,7 +118,11 @@ export interface QuickAddResult {
 }
 
 const PRIORITY_TOKEN = /^[pP]([1-4])$/;
-const DATE_WORDS: Record<string, number> = { 今日: 0, 明日: 1, 明後日: 2 };
+export const DATE_WORDS: Record<string, number> = {
+	今日: 0,
+	明日: 1,
+	明後日: 2,
+};
 
 const WHITESPACE = /\s+/;
 
@@ -194,60 +198,71 @@ function applyToken(
 }
 
 /** The most words in one project or label name ("Side project" is two). */
-function longestName(context: QuickAddContext): number {
+export function longestName(context: {
+	labels: Label[];
+	projects: Project[];
+}): number {
 	const names = [...context.projects, ...context.labels].map(
 		(item) => item.name
 	);
 	return Math.max(1, ...names.map((name) => name.split(WHITESPACE).length));
 }
 
-interface Word {
-	end: number;
-	start: number;
-	text: string;
-}
-
 const WORD = /\S+/g;
 
 /**
- * The token that starts at `words[index]`, applied to the result. A "#" or
- * "@" word may run on over the next words for a name with spaces; the
- * longest name that matches wins.
+ * Splits a one-line entry into title words and tokens. `read` turns the text
+ * of a token into what it sets, or null for title text. A "#" or "@" word
+ * may run on over the next words (up to `span` in all) for a name with
+ * spaces; the longest run that reads as a token wins. The task quick add and
+ * the event editor's title share this.
  */
-function tokenAt(
-	words: Word[],
-	index: number,
+export function scanEntry<T>(
+	text: string,
 	span: number,
-	result: QuickAddResult,
-	context: QuickAddContext
-): QuickAddToken | null {
-	const first = words[index];
-	if (!first) {
-		return null;
-	}
-	const named = first.text.startsWith("#") || first.text.startsWith("@");
-	for (
-		let count = named ? Math.min(span, words.length - index) : 1;
-		count > 0;
-		count -= 1
-	) {
-		const run = words.slice(index, index + count);
-		const kind = applyToken(
-			run.map((word) => word.text).join(" "),
-			result,
-			context
-		);
-		if (kind) {
-			return {
-				end: run.at(-1)?.end ?? first.end,
-				kind,
-				priority: kind === "priority" ? result.priority : undefined,
-				projectId: kind === "project" ? result.projectId : undefined,
-				start: first.start,
-			};
+	read: (token: string) => T | null
+): {
+	title: string;
+	tokens: Array<{ end: number; start: number; value: T }>;
+} {
+	const words = [...text.matchAll(WORD)].map((match) => ({
+		end: match.index + match[0].length,
+		start: match.index,
+		text: match[0],
+	}));
+	const title: string[] = [];
+	const tokens: Array<{ end: number; start: number; value: T }> = [];
+	let index = 0;
+	while (index < words.length) {
+		const first = words[index] as (typeof words)[number];
+		const named = first.text.startsWith("#") || first.text.startsWith("@");
+		let found: { end: number; start: number; value: T } | null = null;
+		for (
+			let count = named ? Math.min(span, words.length - index) : 1;
+			count > 0 && !found;
+			count -= 1
+		) {
+			const run = words.slice(index, index + count);
+			const value = read(run.map((word) => word.text).join(" "));
+			if (value !== null) {
+				found = {
+					end: run.at(-1)?.end ?? first.end,
+					start: first.start,
+					value,
+				};
+			}
+		}
+		if (found) {
+			tokens.push(found);
+			index += words
+				.slice(index)
+				.filter((word) => word.start < (found?.end ?? 0)).length;
+		} else {
+			title.push(first.text);
+			index += 1;
 		}
 	}
-	return null;
+	return { title: title.join(" "), tokens };
 }
 
 /**
@@ -262,28 +277,23 @@ export function readQuickAdd(
 	context: QuickAddContext
 ): { result: QuickAddResult; tokens: QuickAddToken[] } {
 	const result: QuickAddResult = { labelIds: [], title: "" };
-	const words = [...text.matchAll(WORD)].map((match) => ({
-		end: match.index + match[0].length,
-		start: match.index,
-		text: match[0],
+	// applyToken changes the result only for a token it reads.
+	const scanned = scanEntry(text, longestName(context), (token) => {
+		const kind = applyToken(token, result, context);
+		return kind
+			? {
+					kind,
+					priority: kind === "priority" ? result.priority : undefined,
+					projectId: kind === "project" ? result.projectId : undefined,
+				}
+			: null;
+	});
+	const tokens: QuickAddToken[] = scanned.tokens.map((token) => ({
+		end: token.end,
+		start: token.start,
+		...token.value,
 	}));
-	const span = longestName(context);
-	const title: string[] = [];
-	const tokens: QuickAddToken[] = [];
-	let index = 0;
-	while (index < words.length) {
-		const token = tokenAt(words, index, span, result, context);
-		if (token) {
-			tokens.push(token);
-			while (index < words.length && (words[index]?.start ?? 0) < token.end) {
-				index += 1;
-			}
-		} else {
-			title.push(words[index]?.text ?? "");
-			index += 1;
-		}
-	}
-	result.title = title.join(" ");
+	result.title = scanned.title;
 	return { result, tokens };
 }
 

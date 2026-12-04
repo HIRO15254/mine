@@ -34,6 +34,9 @@ const MEETING = /研究室ミーティング/;
 const TOKYO_STATION = /東京駅/;
 const REPORT = /レポート提出/;
 const SLIDES = /資料作成/;
+const SHORTHAND_SUMMARY = /保存すると 11月11日.*13:00–14:30・#研究/;
+const REGULAR_MEETING = /定例 10:00/;
+const BADMINTON = /バドミントン/;
 const TWO_AND_A_HALF_HOURS = /2時間30分/;
 
 const calendar = {
@@ -398,6 +401,111 @@ describe("events", () => {
 		await waitFor(() =>
 			expect(api.calls("calendar.updateEvent")).toMatchObject([
 				{ location: "東京駅, 日本、東京都千代田区丸の内１丁目" },
+			])
+		);
+	});
+
+	it("reads the shorthand typed in a new event's title", async () => {
+		const project = await api.caller.project.create({
+			color: "chart-2",
+			name: "研究",
+		});
+		stubGoogle([]);
+		api.stub("calendar.createEvent", () => meeting);
+		renderWithQuery(<Planner />);
+
+		fireEvent.click(
+			await screen.findByRole("button", { name: "11月10日(火)に予定を追加" }),
+			{ clientY: HOUR_PX * 9 }
+		);
+		await userEvent.type(
+			await screen.findByLabelText("タイトル"),
+			"輪講 明日 13:00-14:30 #研究"
+		);
+		expect(screen.getByText(SHORTHAND_SUMMARY)).toBeVisible();
+		await userEvent.click(screen.getByRole("button", { name: "保存" }));
+
+		await waitFor(() =>
+			expect(api.calls("calendar.createEvent")).toMatchObject([
+				{
+					colorId: "10",
+					projectId: project.id,
+					title: "輪講",
+					when: {
+						end: iso("2026-11-11T14:30:00+09:00"),
+						start: iso("2026-11-11T13:00:00+09:00"),
+					},
+				},
+			])
+		);
+	});
+
+	it("leaves an event's own title alone until it is changed", async () => {
+		stubGoogle([{ ...meeting, title: "定例 10:00" }]);
+		api.stub("calendar.updateEvent", () => meeting);
+		renderWithQuery(<Planner />);
+
+		await userEvent.click(
+			await screen.findByRole("button", { name: REGULAR_MEETING })
+		);
+		await userEvent.type(await screen.findByLabelText("場所"), "会議室");
+		await userEvent.click(screen.getByRole("button", { name: "保存" }));
+
+		await waitFor(() =>
+			expect(api.calls("calendar.updateEvent")).toMatchObject([
+				{ title: "定例 10:00", when: { start: iso(meeting.start) } },
+			])
+		);
+	});
+
+	it("offers titles entered before, which bring their place, color and length", async () => {
+		stubGoogle([]);
+		api.stub("calendar.recentEvents", () => [
+			{
+				allDay: false,
+				colorId: "7",
+				count: 4,
+				location: "体育館",
+				minutes: 90,
+				projectId: null,
+				title: "バドミントン",
+			},
+			{
+				allDay: false,
+				colorId: null,
+				count: 1,
+				location: null,
+				minutes: 30,
+				projectId: null,
+				title: "歯医者",
+			},
+		]);
+		api.stub("calendar.createEvent", () => meeting);
+		renderWithQuery(<Planner />);
+
+		fireEvent.click(
+			await screen.findByRole("button", { name: "11月10日(火)に予定を追加" }),
+			{ clientY: HOUR_PX * 18 }
+		);
+		await userEvent.type(await screen.findByLabelText("タイトル"), "バド");
+		await userEvent.click(
+			await screen.findByRole("option", { name: BADMINTON })
+		);
+
+		expect(screen.getByLabelText("タイトル")).toHaveValue("バドミントン");
+		expect(screen.getByLabelText("場所")).toHaveValue("体育館");
+		await userEvent.click(screen.getByRole("button", { name: "保存" }));
+		await waitFor(() =>
+			expect(api.calls("calendar.createEvent")).toMatchObject([
+				{
+					colorId: "7",
+					location: "体育館",
+					title: "バドミントン",
+					when: {
+						end: iso("2026-11-10T19:30:00+09:00"),
+						start: iso("2026-11-10T18:00:00+09:00"),
+					},
+				},
 			])
 		);
 	});

@@ -711,3 +711,102 @@ describe("calendar.deleteEvent", () => {
 		).rejects.toMatchObject({ code: "NOT_FOUND" });
 	});
 });
+
+describe("calendar.recentEvents", () => {
+	it("offers each title once, most used first, as it was last entered", async () => {
+		const items = [
+			{
+				id: "a1",
+				summary: "ゼミ",
+				location: "講義室 A",
+				start: { dateTime: "2026-10-01T10:00:00+09:00" },
+				end: { dateTime: "2026-10-01T11:00:00+09:00" },
+			},
+			{
+				id: "a2",
+				summary: "ゼミ ",
+				location: "講義室 B",
+				colorId: "2",
+				extendedProperties: { private: { mineProjectId: "p1" } },
+				start: { dateTime: "2026-10-08T10:00:00+09:00" },
+				end: { dateTime: "2026-10-08T11:30:00+09:00" },
+			},
+			{
+				id: "b1",
+				summary: "歯医者",
+				start: { dateTime: "2026-11-01T15:00:00+09:00" },
+				end: { dateTime: "2026-11-01T15:30:00+09:00" },
+			},
+			{
+				id: "c1",
+				summary: "",
+				start: { date: "2026-11-02" },
+				end: { date: "2026-11-03" },
+			},
+			{
+				id: "d1",
+				summary: "旅行",
+				start: { date: "2026-11-20" },
+				end: { date: "2026-11-22" },
+			},
+		];
+		const fetchMock = vi.fn((input: RequestInfo | URL) => {
+			const url = new URL(String(input));
+			if (url.pathname.endsWith("/users/me/calendarList")) {
+				return Promise.resolve(Response.json(calendarList));
+			}
+			// Only the calendar the user can write to is read.
+			return Promise.resolve(
+				Response.json(
+					url.pathname.includes("me%40example.com") ? { items } : {}
+				)
+			);
+		});
+		const app = await createTestApp({
+			fetch: fetchMock,
+			getGoogleAccessToken: () => Promise.resolve("token"),
+			now: Date.parse("2026-11-10T12:00:00+09:00"),
+		});
+
+		const recent = await app.caller.calendar.recentEvents();
+
+		expect(recent).toEqual([
+			{
+				allDay: false,
+				colorId: "2",
+				count: 2,
+				location: "講義室 B",
+				minutes: 90,
+				projectId: "p1",
+				title: "ゼミ",
+			},
+			{
+				allDay: true,
+				colorId: null,
+				count: 1,
+				location: null,
+				minutes: null,
+				projectId: null,
+				title: "旅行",
+			},
+			{
+				allDay: false,
+				colorId: null,
+				count: 1,
+				location: null,
+				minutes: 30,
+				projectId: null,
+				title: "歯医者",
+			},
+		]);
+		const eventCalls = fetchMock.mock.calls
+			.map(([input]) => new URL(String(input)))
+			.filter((url) => url.pathname.endsWith("/events"));
+		expect(eventCalls.map((url) => url.pathname)).toEqual([
+			"/calendar/v3/calendars/me%40example.com/events",
+		]);
+		expect(eventCalls[0]?.searchParams.get("timeMin")).toBe(
+			"2026-05-11T03:00:00.000Z"
+		);
+	});
+});
