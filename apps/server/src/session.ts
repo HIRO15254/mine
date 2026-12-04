@@ -136,7 +136,10 @@ function contextFor(
 		}
 	};
 	return {
-		createContext: createContextFactory(db, session, { getGoogleAccessToken }),
+		createContext: createContextFactory(db, session, {
+			getGoogleAccessToken,
+			mapsApiKey: env.GOOGLE_MAPS_API_KEY ?? null,
+		}),
 		session,
 	};
 }

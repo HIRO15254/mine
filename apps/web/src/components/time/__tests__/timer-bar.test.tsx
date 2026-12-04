@@ -37,6 +37,8 @@ function stubEvent(id: string, title: string, startsAt: number) {
 				end: new Date(startsAt + 60 * MINUTE).toISOString(),
 				description: null,
 				htmlLink: null,
+				colorId: null,
+				projectId: null,
 				recurring: false,
 				id,
 				location: null,

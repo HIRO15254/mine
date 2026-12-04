@@ -15,6 +15,8 @@ const base: DisplayEvent = {
 	end: "2026-11-06",
 	description: null,
 	htmlLink: "https://calendar.google.com/event?eid=1",
+	colorId: null,
+	projectId: null,
 	recurring: false,
 	id: "e1",
 	location: "会議室A",

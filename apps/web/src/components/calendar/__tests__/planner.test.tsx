@@ -1,5 +1,6 @@
 import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { Toaster } from "sonner";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const { signInSocial } = vi.hoisted(() => ({
@@ -10,7 +11,12 @@ vi.mock("@/lib/auth-client", () => ({
 }));
 vi.mock("@/lib/trpc", () => import("../../../__tests__/test-api"));
 
-import { addDays, monthGridDays, startOfWeek } from "@/lib/calendar-time";
+import {
+	addDays,
+	type DisplayEvent,
+	monthGridDays,
+	startOfWeek,
+} from "@/lib/calendar-time";
 import { freezeNow, NOW } from "../../../__tests__/clock";
 import { renderWithQuery, useDesktopLayout } from "../../../__tests__/render";
 import { api } from "../../../__tests__/test-api";
@@ -25,6 +31,9 @@ const MONTH = new Date(2026, 10, 1);
 const HOUR_PX = 48;
 const MINUTE = 60_000;
 const MEETING = /研究室ミーティング/;
+const TOKYO_STATION = /東京駅/;
+const REPORT = /レポート提出/;
+const SLIDES = /資料作成/;
 const TWO_AND_A_HALF_HOURS = /2時間30分/;
 
 const calendar = {
@@ -36,7 +45,7 @@ const calendar = {
 	writable: true,
 };
 
-const meeting = {
+const meeting: DisplayEvent = {
 	allDay: false,
 	calendarId: "primary",
 	color: "#4593f8",
@@ -45,6 +54,8 @@ const meeting = {
 	htmlLink: "https://calendar.google.com/meeting",
 	id: "meeting",
 	location: null,
+	colorId: null,
+	projectId: null,
 	recurring: false,
 	start: "2026-11-11T10:00:00+09:00",
 	title: "研究室ミーティング",
@@ -74,8 +85,27 @@ function Planner({
 				view={view}
 			/>
 			{eventEditor.editor}
+			<Toaster />
 		</>
 	);
+}
+
+/** The 元に戻す of one toast: toasts of earlier tests can still be on screen. */
+async function undoIn(message: string) {
+	const toast = (await screen.findByText(message)).closest("li");
+	return within(toast as HTMLElement).getByRole("button", { name: "元に戻す" });
+}
+
+const iso = (local: string) => new Date(Date.parse(local)).toISOString();
+
+/** A mouse drag on an element, from one height to another (jsdom puts every box at 0). */
+function mouseDrag(target: Element, fromY: number, toY: number) {
+	const mouse = { button: 0, pointerId: 1, pointerType: "mouse" };
+	fireEvent.pointerDown(target, { ...mouse, clientY: fromY });
+	fireEvent.pointerMove(target, { ...mouse, clientY: (fromY + toY) / 2 });
+	fireEvent.pointerMove(target, { ...mouse, clientY: toY });
+	fireEvent.pointerUp(target, { ...mouse, clientY: toY });
+	fireEvent.click(target, { clientY: toY });
 }
 
 const tray = () =>
@@ -181,8 +211,11 @@ describe("events", () => {
 			expect(api.calls("calendar.createEvent")).toEqual([
 				{
 					calendarId: "primary",
+					colorId: null,
 					description: null,
 					location: null,
+					projectId: null,
+					repeat: null,
 					title: "面談",
 					when: {
 						allDay: false,
@@ -194,6 +227,225 @@ describe("events", () => {
 						).toISOString(),
 						timeZone: expect.any(String),
 					},
+				},
+			])
+		);
+	});
+
+	it("adds an event over the time dragged out on the empty grid", async () => {
+		stubGoogle([]);
+		api.stub("calendar.createEvent", (input) => ({
+			...meeting,
+			id: "new",
+			title: input.title,
+		}));
+		renderWithQuery(<Planner />);
+
+		const grid = await screen.findByRole("button", {
+			name: "11月10日(火)に予定を追加",
+		});
+		// From 13:10 down to 15:20: 13:00 to 15:30.
+		mouseDrag(grid, HOUR_PX * 13 + 8, HOUR_PX * 15 + 16);
+		await userEvent.type(await screen.findByLabelText("タイトル"), "実験");
+		await userEvent.click(screen.getByRole("button", { name: "保存" }));
+
+		await waitFor(() =>
+			expect(api.calls("calendar.createEvent")).toMatchObject([
+				{
+					title: "実験",
+					when: {
+						end: iso("2026-11-10T15:30:00+09:00"),
+						start: iso("2026-11-10T13:00:00+09:00"),
+					},
+				},
+			])
+		);
+	});
+
+	it("changes when an event ends by dragging its bottom edge, and undoes it", async () => {
+		stubGoogle();
+		api.stub("calendar.updateEvent", (input) => ({
+			...meeting,
+			end: input.when?.end ?? meeting.end,
+			start: input.when?.start ?? meeting.start,
+		}));
+		renderWithQuery(<Planner />);
+
+		const block = await screen.findByRole("button", { name: MEETING });
+		const edge = block.querySelector("[data-edge=end]") as HTMLElement;
+		const mouse = { button: 0, pointerId: 1, pointerType: "mouse" };
+		fireEvent.pointerDown(edge, { ...mouse, clientY: 500 });
+		// 45 minutes further down.
+		fireEvent.pointerMove(edge, { ...mouse, clientY: 500 + HOUR_PX * 0.75 });
+		expect(block).toHaveTextContent("10:00 – 11:45");
+		fireEvent.pointerUp(edge, { ...mouse, clientY: 500 + HOUR_PX * 0.75 });
+		fireEvent.click(edge);
+
+		await waitFor(() =>
+			expect(api.calls("calendar.updateEvent")).toEqual([
+				{
+					calendarId: "primary",
+					eventId: "meeting",
+					when: {
+						allDay: false,
+						end: iso("2026-11-11T11:45:00+09:00"),
+						start: meeting.start,
+						timeZone: expect.any(String),
+					},
+				},
+			])
+		);
+		// The edge is not a click on the event: no editor opened.
+		expect(screen.queryByLabelText("タイトル")).not.toBeInTheDocument();
+
+		await userEvent.click(await undoIn("予定の時間を変更しました"));
+		await waitFor(() =>
+			expect(api.calls("calendar.updateEvent")[1]).toMatchObject({
+				when: { end: meeting.end, start: meeting.start },
+			})
+		);
+	});
+
+	it("gives an event a project, which brings its color", async () => {
+		const project = await api.caller.project.create({
+			color: "chart-2",
+			name: "研究",
+		});
+		stubGoogle();
+		api.stub("calendar.updateEvent", () => meeting);
+		renderWithQuery(<Planner />);
+
+		await userEvent.click(await screen.findByRole("button", { name: MEETING }));
+		await userEvent.selectOptions(
+			await screen.findByLabelText("プロジェクト"),
+			project.id
+		);
+		expect(screen.getByRole("button", { name: "バジル" })).toHaveAttribute(
+			"aria-pressed",
+			"true"
+		);
+		await userEvent.click(screen.getByRole("button", { name: "保存" }));
+
+		await waitFor(() =>
+			expect(api.calls("calendar.updateEvent")).toMatchObject([
+				{ colorId: "10", projectId: project.id },
+			])
+		);
+	});
+
+	it("keeps a color picked by hand when the project changes, and repeats a new event", async () => {
+		const project = await api.caller.project.create({ name: "大学" });
+		stubGoogle([]);
+		api.stub("calendar.createEvent", () => meeting);
+		renderWithQuery(<Planner />);
+
+		fireEvent.click(
+			await screen.findByRole("button", { name: "11月10日(火)に予定を追加" }),
+			{ clientY: HOUR_PX * 9 }
+		);
+		await userEvent.type(await screen.findByLabelText("タイトル"), "ゼミ");
+		await userEvent.click(screen.getByRole("button", { name: "トマト" }));
+		await userEvent.selectOptions(
+			screen.getByLabelText("プロジェクト"),
+			project.id
+		);
+		await userEvent.selectOptions(
+			screen.getByLabelText("繰り返し"),
+			"毎週火曜日"
+		);
+		await userEvent.click(screen.getByRole("button", { name: "保存" }));
+
+		await waitFor(() =>
+			expect(api.calls("calendar.createEvent")).toMatchObject([
+				{ colorId: "11", projectId: project.id, repeat: "weekly" },
+			])
+		);
+	});
+
+	it("offers places from Google Maps for the location", async () => {
+		stubGoogle();
+		api.stub("calendar.places", ({ query }) => ({
+			available: true,
+			places:
+				query.length >= 2
+					? [
+							{
+								address: "日本、東京都千代田区丸の内１丁目",
+								id: "p1",
+								name: "東京駅",
+								text: "東京駅, 日本、東京都千代田区丸の内１丁目",
+							},
+						]
+					: [],
+		}));
+		api.stub("calendar.updateEvent", () => meeting);
+		renderWithQuery(<Planner />);
+
+		await userEvent.click(await screen.findByRole("button", { name: MEETING }));
+		await userEvent.type(await screen.findByLabelText("場所"), "東京");
+		await userEvent.click(
+			await screen.findByRole("option", { name: TOKYO_STATION })
+		);
+
+		expect(screen.getByLabelText("場所")).toHaveValue(
+			"東京駅, 日本、東京都千代田区丸の内１丁目"
+		);
+		expect(screen.getByRole("link", { name: "地図で開く" })).toHaveAttribute(
+			"href",
+			expect.stringContaining("google.com/maps/search/?api=1&query=")
+		);
+		await userEvent.click(screen.getByRole("button", { name: "保存" }));
+		await waitFor(() =>
+			expect(api.calls("calendar.updateEvent")).toMatchObject([
+				{ location: "東京駅, 日本、東京都千代田区丸の内１丁目" },
+			])
+		);
+	});
+
+	it("copies an event into a new one", async () => {
+		stubGoogle([{ ...meeting, colorId: "5", location: "研究室" }]);
+		api.stub("calendar.createEvent", () => meeting);
+		renderWithQuery(<Planner />);
+
+		await userEvent.click(await screen.findByRole("button", { name: MEETING }));
+		await userEvent.click(await screen.findByRole("button", { name: "複製" }));
+		expect(
+			await screen.findByRole("dialog", { name: "予定を追加" })
+		).toBeVisible();
+		await userEvent.click(screen.getByRole("button", { name: "保存" }));
+
+		await waitFor(() =>
+			expect(api.calls("calendar.createEvent")).toMatchObject([
+				{
+					colorId: "5",
+					location: "研究室",
+					title: "研究室ミーティング",
+					when: { start: iso(meeting.start) },
+				},
+			])
+		);
+	});
+
+	it("deletes an event and brings it back with the undo", async () => {
+		stubGoogle([{ ...meeting, colorId: "5" }]);
+		api.stub("calendar.deleteEvent", (input) => input);
+		api.stub("calendar.createEvent", () => meeting);
+		renderWithQuery(<Planner />);
+
+		await userEvent.click(await screen.findByRole("button", { name: MEETING }));
+		await userEvent.click(await screen.findByRole("button", { name: "削除" }));
+		await userEvent.click(
+			screen.getByRole("button", { name: "もう一度押して削除" })
+		);
+		await userEvent.click(await undoIn("予定を削除しました"));
+
+		await waitFor(() =>
+			expect(api.calls("calendar.createEvent")).toMatchObject([
+				{
+					calendarId: "primary",
+					colorId: "5",
+					title: "研究室ミーティング",
+					when: { end: meeting.end, start: meeting.start },
 				},
 			])
 		);
@@ -265,6 +517,49 @@ describe("events", () => {
 		await userEvent.click(screen.getByRole("button", { name: "連携し直す" }));
 		expect(signInSocial).toHaveBeenCalledWith(
 			expect.objectContaining({ provider: "google" })
+		);
+	});
+});
+
+describe("tasks on the grid", () => {
+	it("keeps a done task where it was planned, struck through", async () => {
+		const task = await api.caller.task.create({
+			scheduledDate: "2026-11-11",
+			scheduledTime: "15:00",
+			title: "レポート提出",
+		});
+		await api.caller.task.complete({ id: task.id, today: "2026-11-11" });
+		stubGoogle([]);
+		renderWithQuery(<Planner />);
+
+		const done = await screen.findByRole("button", { name: REPORT });
+		expect(done).toHaveAttribute("data-done", "true");
+		expect(done).toHaveTextContent("15:00–15:30");
+
+		await userEvent.click(done);
+		expect(await screen.findByDisplayValue("レポート提出")).toBeVisible();
+	});
+
+	it("sets a timed task's estimate by dragging its bottom edge", async () => {
+		const task = await api.caller.task.create({
+			scheduledDate: "2026-11-11",
+			scheduledTime: "15:00",
+			title: "資料作成",
+		});
+		stubGoogle([]);
+		renderWithQuery(<Planner />);
+
+		const block = await screen.findByRole("button", { name: SLIDES });
+		const edge = block.querySelector("[data-edge=end]") as HTMLElement;
+		const mouse = { button: 0, pointerId: 1, pointerType: "mouse" };
+		fireEvent.pointerDown(edge, { ...mouse, clientY: 0 });
+		fireEvent.pointerMove(edge, { ...mouse, clientY: HOUR_PX });
+		fireEvent.pointerUp(edge, { ...mouse, clientY: HOUR_PX });
+
+		await waitFor(async () =>
+			expect(
+				(await api.caller.task.list({ today: "2026-11-11", view: "open" }))[0]
+			).toMatchObject({ estimateMinutes: 90, id: task.id })
 		);
 	});
 });

@@ -12,10 +12,14 @@ import {
 	formatEventTime,
 } from "@/lib/calendar-time";
 import { parseTime } from "@/lib/day-grid";
-import type { Project, Task } from "@/lib/tasks";
+import type { Project } from "@/lib/tasks";
 import { cn } from "@/lib/utils";
 
-import { DraggableTask, type GridActions } from "./time-grid";
+import {
+	type CalendarTask,
+	DraggableTask,
+	type GridActions,
+} from "./time-grid";
 
 const WEEKDAYS = ["月", "火", "水", "木", "金", "土", "日"];
 /** Items a cell shows before it folds the rest into 他 N 件. */
@@ -24,13 +28,13 @@ const MOBILE_ITEMS = 2;
 
 type Item =
 	| { event: DisplayEvent; kind: "event" }
-	| { kind: "task"; task: Task };
+	| { kind: "task"; task: CalendarTask };
 
 /** What a day shows: all-day events, then timed ones and tasks by time. */
 export function itemsOnDay(
 	day: Date,
 	events: DisplayEvent[],
-	tasks: Task[]
+	tasks: CalendarTask[]
 ): Item[] {
 	const key = dayKey(day);
 	const dayEvents = eventsOnDay(events, day);
@@ -63,10 +67,12 @@ export function itemsOnDay(
 	];
 }
 
-const itemKey = (item: Item) =>
-	item.kind === "event"
-		? `event:${item.event.calendarId}:${item.event.id}`
-		: `task:${item.task.id}`;
+function itemKey(item: Item): string {
+	if (item.kind === "event") {
+		return `event:${item.event.calendarId}:${item.event.id}`;
+	}
+	return item.task.doneId ? `done:${item.task.doneId}` : `task:${item.task.id}`;
+}
 
 function MonthEvent({
 	day,
@@ -158,7 +164,10 @@ function ItemBar({ item, projects }: { item: Item; projects: Project[] }) {
 		<span
 			className={cn(
 				"block truncate rounded-[3px] px-0.5 text-[9px] text-foreground leading-[13px]",
-				item.kind === "task" && "border border-[var(--c)] border-dashed"
+				item.kind === "task" && "border border-[var(--c)] border-dashed",
+				item.kind === "task" &&
+					item.task.doneId &&
+					"border-solid line-through opacity-60"
 			)}
 			style={
 				{
@@ -196,7 +205,7 @@ function DayCell({
 	onPickDay: (day: Date) => void;
 	projects: Project[];
 	selected: boolean;
-	tasks: Task[];
+	tasks: CalendarTask[];
 }) {
 	const key = dayKey(day);
 	const { isOver, setNodeRef } = useDroppable({
@@ -333,7 +342,7 @@ export function MonthGrid({
 	onPickDay: (day: Date) => void;
 	projects: Project[];
 	selected: string | null;
-	tasks: Task[];
+	tasks: CalendarTask[];
 	today: Date;
 }) {
 	const todayKey = dayKey(today);
@@ -387,7 +396,7 @@ export function DayAgenda({
 	day: Date;
 	events: DisplayEvent[];
 	projects: Project[];
-	tasks: Task[];
+	tasks: CalendarTask[];
 }) {
 	const items = itemsOnDay(day, events, tasks);
 	return (

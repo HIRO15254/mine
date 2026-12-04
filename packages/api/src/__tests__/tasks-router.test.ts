@@ -456,3 +456,66 @@ describe("task router", () => {
 		expect(await me.task.list({ today, view: "open" })).toEqual([]);
 	});
 });
+
+describe("task.doneInRange", () => {
+	it("lists each completed occurrence planned at a time, on its own day", async () => {
+		const { me, other, sqlite } = await setup();
+		const once = await me.task.create({
+			scheduledDate: "2026-11-05",
+			scheduledTime: "09:30",
+			title: "提出",
+		});
+		const daily = await me.task.create({
+			recurrence: { basis: "schedule", interval: 1, unit: "day" },
+			scheduledDate: "2026-11-05",
+			scheduledTime: "07:00",
+			title: "ランニング",
+		});
+		const untimed = await me.task.create({
+			scheduledDate: "2026-11-05",
+			title: "時刻なし",
+		});
+		const open = await me.task.create({
+			scheduledDate: "2026-11-05",
+			scheduledTime: "12:00",
+			title: "未完了",
+		});
+		const theirs = await other.task.create({
+			scheduledDate: "2026-11-05",
+			scheduledTime: "10:00",
+			title: "他人",
+		});
+		for (const id of [once.id, daily.id, daily.id, untimed.id]) {
+			await me.task.complete({ id, today });
+		}
+		await other.task.complete({ id: theirs.id, today });
+		// A completion logged before its time was recorded uses the task's time.
+		sqlite.exec(
+			`update task_completion set scheduled_time = null where scheduled_date = '2026-11-06'`
+		);
+
+		const done = await me.task.doneInRange({
+			from: "2026-11-05",
+			to: "2026-11-06",
+		});
+
+		expect(done.map((item) => [item.day, item.time, item.task.title])).toEqual([
+			["2026-11-05", "07:00", "ランニング"],
+			["2026-11-05", "09:30", "提出"],
+			["2026-11-06", "07:00", "ランニング"],
+		]);
+		expect(done[1]?.task.completedAt).not.toBeNull();
+		expect(done.map((item) => item.task.id)).not.toContain(open.id);
+		await expect(
+			me.task.doneInRange({ from: "2026-11-07", to: "2026-11-08" })
+		).resolves.toEqual([]);
+
+		// Undoing a completion takes it off the calendar.
+		await me.task.uncomplete({ id: once.id });
+		const after = await me.task.doneInRange({
+			from: "2026-11-05",
+			to: "2026-11-05",
+		});
+		expect(after.map((item) => item.task.title)).toEqual(["ランニング"]);
+	});
+});

@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 
 import type { FetchLike } from "../google/calendar";
-import { createTestApp } from "../testing";
+import { createTestApp, OTHER_USER } from "../testing";
 
 const EVENTS_PATH = /\/calendars\/([^/]+)\/events$/;
 
@@ -34,6 +34,8 @@ const eventsByCalendar: Record<string, unknown> = {
 				summary: "打ち合わせ",
 				description: "議題",
 				recurringEventId: "weekly",
+				colorId: "11",
+				extendedProperties: { private: { mineProjectId: "p1" } },
 				start: { dateTime: "2026-11-05T10:00:00+09:00" },
 				end: { dateTime: "2026-11-05T11:00:00+09:00" },
 				htmlLink: "https://calendar.google.com/e1",
@@ -232,12 +234,14 @@ describe("calendar.events", () => {
 			{
 				allDay: false,
 				calendarId: "me@example.com",
-				color: "#9fe1e7",
+				color: "#d50000",
+				colorId: "11",
 				description: "議題",
 				end: "2026-11-05T11:00:00+09:00",
 				htmlLink: "https://calendar.google.com/e1",
 				id: "e1",
 				location: null,
+				projectId: "p1",
 				recurring: true,
 				start: "2026-11-05T10:00:00+09:00",
 				title: "打ち合わせ",
@@ -246,11 +250,13 @@ describe("calendar.events", () => {
 				allDay: true,
 				calendarId: "holidays",
 				color: "#16a765",
+				colorId: null,
 				description: null,
 				end: "2026-11-04",
 				htmlLink: null,
 				id: "h1",
 				location: null,
+				projectId: null,
 				recurring: false,
 				start: "2026-11-03",
 				title: "文化の日",
@@ -297,6 +303,8 @@ function writeFetch(answer: { status?: number; body?: string } = {}) {
 				id: String(input).split("/events/")[1] ?? "new-event",
 				htmlLink: "https://calendar.google.com/new",
 				summary: body.summary ?? "既存",
+				colorId: body.colorId ?? undefined,
+				extendedProperties: body.extendedProperties,
 				location: body.location,
 				description: body.description,
 				start: body.start ?? { dateTime: "2026-11-05T10:00:00+09:00" },
@@ -448,6 +456,178 @@ describe("calendar.createEvent", () => {
 				when: timed,
 			})
 		).rejects.toMatchObject({ code: "FORBIDDEN" });
+	});
+});
+
+describe("calendar event color and project", () => {
+	async function withProject(fetchMock: FetchLike) {
+		const app = await createTestApp({
+			fetch: fetchMock,
+			getGoogleAccessToken: () => Promise.resolve("token"),
+		});
+		const project = await app.caller.project.create({ name: "研究" });
+		const other = await (await app.callerFor(OTHER_USER)).project.create({
+			name: "他人",
+		});
+		return { caller: app.caller, other, project };
+	}
+
+	it("writes a color, a project and a repeat on a new event", async () => {
+		const fetchMock = writeFetch();
+		const { caller, project } = await withProject(fetchMock);
+
+		const event = await caller.calendar.createEvent({
+			calendarId: "me@example.com",
+			colorId: "5",
+			projectId: project.id,
+			repeat: "weekdays",
+			title: "朝会",
+			when: timed,
+		});
+
+		expect(sent(fetchMock).body).toMatchObject({
+			colorId: "5",
+			extendedProperties: { private: { mineProjectId: project.id } },
+			recurrence: ["RRULE:FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR"],
+		});
+		expect(event).toMatchObject({
+			color: "#f6bf26",
+			colorId: "5",
+			projectId: project.id,
+		});
+	});
+
+	it("clears the color and the project of an event", async () => {
+		const fetchMock = writeFetch();
+		const { caller } = await withProject(fetchMock);
+
+		const event = await caller.calendar.updateEvent({
+			calendarId: "me@example.com",
+			colorId: null,
+			eventId: "e1",
+			projectId: null,
+		});
+
+		expect(sent(fetchMock).body).toEqual({
+			colorId: null,
+			extendedProperties: { private: { mineProjectId: "" } },
+		});
+		expect(event).toMatchObject({ colorId: null, projectId: null });
+	});
+
+	it("refuses another user's project before writing to Google", async () => {
+		const fetchMock = writeFetch();
+		const { caller, other } = await withProject(fetchMock);
+
+		await expect(
+			caller.calendar.updateEvent({
+				calendarId: "me@example.com",
+				eventId: "e1",
+				projectId: other.id,
+			})
+		).rejects.toMatchObject({ code: "BAD_REQUEST" });
+		await expect(
+			caller.calendar.createEvent({
+				calendarId: "me@example.com",
+				projectId: other.id,
+				title: "x",
+				when: timed,
+			})
+		).rejects.toMatchObject({ code: "BAD_REQUEST" });
+		await expect(
+			caller.calendar.createEvent({
+				calendarId: "me@example.com",
+				colorId: "12" as "1",
+				title: "x",
+				when: timed,
+			})
+		).rejects.toMatchObject({ code: "BAD_REQUEST" });
+		expect(fetchMock).not.toHaveBeenCalled();
+	});
+});
+
+describe("calendar.places", () => {
+	const answer = {
+		suggestions: [
+			{
+				placePrediction: {
+					placeId: "ChIJ1",
+					structuredFormat: {
+						mainText: { text: "東京駅" },
+						secondaryText: { text: "日本、東京都千代田区丸の内１丁目" },
+					},
+					text: { text: "日本、東京都千代田区丸の内１丁目 東京駅" },
+				},
+			},
+			{ queryPrediction: { text: { text: "東京 カフェ" } } },
+			{
+				placePrediction: {
+					placeId: "ChIJ2",
+					structuredFormat: { mainText: { text: "東京都" } },
+				},
+			},
+		],
+	};
+
+	it("says suggestions are unavailable without a Maps key", async () => {
+		const fetchMock = vi.fn();
+		const app = await createTestApp({ fetch: fetchMock });
+
+		await expect(
+			app.caller.calendar.places({ query: "東京駅" })
+		).resolves.toEqual({ available: false, places: [] });
+		expect(fetchMock).not.toHaveBeenCalled();
+	});
+
+	it("asks Places for Japanese suggestions with the server's key", async () => {
+		const fetchMock = vi.fn((_input: RequestInfo | URL, _init?: RequestInit) =>
+			Promise.resolve(Response.json(answer))
+		);
+		const app = await createTestApp({ fetch: fetchMock, mapsApiKey: "key" });
+
+		const result = await app.caller.calendar.places({
+			query: "東京",
+			sessionToken: "s1",
+		});
+
+		expect(result).toEqual({
+			available: true,
+			places: [
+				{
+					address: "日本、東京都千代田区丸の内１丁目",
+					id: "ChIJ1",
+					name: "東京駅",
+					text: "東京駅, 日本、東京都千代田区丸の内１丁目",
+				},
+				{ address: "", id: "ChIJ2", name: "東京都", text: "東京都" },
+			],
+		});
+		const [url, init] = fetchMock.mock.calls[0] ?? [];
+		expect(String(url)).toBe(
+			"https://places.googleapis.com/v1/places:autocomplete"
+		);
+		expect(new Headers(init?.headers).get("X-Goog-Api-Key")).toBe("key");
+		expect(JSON.parse(String(init?.body))).toEqual({
+			input: "東京",
+			languageCode: "ja",
+			regionCode: "jp",
+			sessionToken: "s1",
+		});
+	});
+
+	it("waits for two characters and reports a failing Places API", async () => {
+		const fetchMock = vi.fn(() =>
+			Promise.resolve(new Response("denied", { status: 403 }))
+		);
+		const app = await createTestApp({ fetch: fetchMock, mapsApiKey: "key" });
+
+		await expect(app.caller.calendar.places({ query: "東" })).resolves.toEqual({
+			available: true,
+			places: [],
+		});
+		await expect(
+			app.caller.calendar.places({ query: "東京" })
+		).rejects.toMatchObject({ code: "BAD_GATEWAY" });
 	});
 });
 

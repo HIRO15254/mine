@@ -2,7 +2,7 @@
  * The few paths that must work in a real browser for Mine to be usable:
  * signing in is asked for, a task can be added, completed and brought back,
  * the timer starts and stops, a task and an event can be dragged on the
- * calendar, and the switches keep their labels inside them on a narrow phone.
+ * calendar, an event can be dragged out on the grid and resized by its edge, and the switches keep their labels inside them on a narrow phone.
  * Each test checks what the server holds afterwards, not only the screen.
  *
  *   bun run smoke
@@ -10,6 +10,7 @@
 import { afterAll, afterEach, beforeAll, beforeEach, expect, it } from "vitest";
 
 import {
+	GOOGLE_EVENT,
 	googleWrites,
 	newSession,
 	type Session,
@@ -180,6 +181,78 @@ it("moves an event by dragging it to another day and time", async () => {
 		new Date(start).toLocaleDateString("sv-SE", { timeZone: "Asia/Tokyo" })
 	).toBe(DAY_AFTER);
 	expect(Date.parse(end) - Date.parse(start)).toBe(60 * 60_000);
+});
+
+it("adds an event over the time dragged out on the empty grid", async () => {
+	const { page } = session;
+	googleWrites.length = 0;
+	await session.open("/calendar");
+
+	const column = await page
+		.locator(`[data-day-column="${DAY_AFTER}"]`)
+		.boundingBox();
+	if (!column) {
+		throw new Error("The day after tomorrow is not on the screen");
+	}
+	const x = column.x + column.width / 2;
+	await page.mouse.move(x, DROP_Y);
+	await page.mouse.down();
+	await page.mouse.move(x, DROP_Y + 40, { steps: 6 });
+	await page.mouse.move(x, DROP_Y + 90, { steps: 6 });
+	await page.locator('[data-slot="new-event-selection"]').waitFor();
+	await page.mouse.up();
+
+	await page.getByLabel("タイトル").fill("集中作業");
+	await page.getByRole("button", { name: "保存" }).click();
+
+	await expect.poll(() => googleWrites.length).toBe(1);
+	const [write] = googleWrites;
+	expect(write?.method).toBe("POST");
+	const start = (write?.body.start as { dateTime: string }).dateTime;
+	const end = (write?.body.end as { dateTime: string }).dateTime;
+	expect(
+		new Date(start).toLocaleDateString("sv-SE", { timeZone: "Asia/Tokyo" })
+	).toBe(DAY_AFTER);
+	// Longer than the hour a click gives, in whole quarter hours.
+	const minutes = (Date.parse(end) - Date.parse(start)) / 60_000;
+	expect(minutes).toBeGreaterThan(60);
+	expect(minutes % 15).toBe(0);
+});
+
+it("changes when an event ends by dragging its bottom edge", async () => {
+	const { page } = session;
+	googleWrites.length = 0;
+	await session.open("/calendar");
+
+	const block = page
+		.locator(`[data-day-column="${TOMORROW}"]`)
+		.getByRole("button", { name: EVENT_TITLE });
+	await block.waitFor();
+	const edge = await block.locator("[data-edge=end]").boundingBox();
+	const hour = await page
+		.locator("[data-slot=time-grid]")
+		.evaluate((node) =>
+			Number.parseFloat(getComputedStyle(node).getPropertyValue("--hour"))
+		);
+	if (!edge) {
+		throw new Error("The event has no bottom edge to drag");
+	}
+	const grab = { x: edge.x + edge.width / 2, y: edge.y + edge.height / 2 };
+	await page.mouse.move(grab.x, grab.y);
+	await page.mouse.down();
+	await page.mouse.move(grab.x, grab.y + hour / 2, { steps: 8 });
+	await page.mouse.up();
+
+	await expect.poll(() => googleWrites.length).toBe(1);
+	const [write] = googleWrites;
+	expect(write?.method).toBe("PATCH");
+	const start = (write?.body.start as { dateTime: string }).dateTime;
+	const end = (write?.body.end as { dateTime: string }).dateTime;
+	// 15:00 stays; 16:00 became 16:30.
+	expect(Date.parse(start)).toBe(Date.parse(GOOGLE_EVENT.start.dateTime));
+	expect(Date.parse(end) - Date.parse(start)).toBe(90 * 60_000);
+	// The edge is not a click on the event: no editor opened.
+	expect(await page.getByLabel("タイトル").count()).toBe(0);
 });
 
 it("fits the whole day on the screen at the smallest scale, with nothing else scrolling", async () => {

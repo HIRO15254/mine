@@ -1,12 +1,15 @@
 import { describe, expect, it } from "vitest";
 
 import {
+	DAY_MINUTES,
 	dropMinutes,
 	formatTime,
 	layoutDay,
 	parseTime,
 	placementForDrop,
+	resizedSpan,
 	STACK_INDENT_PX,
+	selectionSpan,
 	spanCss,
 	timedEventsOn,
 } from "../day-grid";
@@ -132,6 +135,8 @@ describe("timedEventsOn", () => {
 					end: new Date(2026, 10, 10, 2).toISOString(),
 					description: null,
 					htmlLink: null,
+					colorId: null,
+					projectId: null,
 					recurring: false,
 					id: "late",
 					location: null,
@@ -145,6 +150,8 @@ describe("timedEventsOn", () => {
 					end: "2026-11-11",
 					description: null,
 					htmlLink: null,
+					colorId: null,
+					projectId: null,
 					recurring: false,
 					id: "holiday",
 					location: null,
@@ -217,5 +224,63 @@ describe("placementForDrop", () => {
 		expect(
 			placementForDrop(unplanned, { day: "2026-11-12", kind: "slot" }, null)
 		).toBeNull();
+	});
+});
+
+describe("selectionSpan", () => {
+	it("covers the quarter hours from the start of the drag to the pointer", () => {
+		expect(selectionSpan(9 * 60 + 10, 9 * 60 + 10)).toEqual({
+			end: 9 * 60 + 15,
+			start: 9 * 60,
+		});
+		expect(selectionSpan(9 * 60 + 10, 10 * 60 + 20)).toEqual({
+			end: 10 * 60 + 30,
+			start: 9 * 60,
+		});
+	});
+
+	it("selects upwards when dragged above where it started", () => {
+		expect(selectionSpan(10 * 60, 8 * 60 + 50)).toEqual({
+			end: 10 * 60 + 15,
+			start: 8 * 60 + 45,
+		});
+	});
+
+	it("stays inside the day", () => {
+		expect(selectionSpan(DAY_MINUTES, DAY_MINUTES)).toEqual({
+			end: DAY_MINUTES,
+			start: DAY_MINUTES - 15,
+		});
+		expect(selectionSpan(30, -40)).toEqual({ end: 45, start: 0 });
+	});
+});
+
+describe("resizedSpan", () => {
+	const span = { end: 11 * 60, start: 10 * 60 };
+
+	it("moves the end to the nearest quarter hour", () => {
+		expect(resizedSpan(span, "end", 11 * 60 + 38)).toEqual({
+			end: 11 * 60 + 45,
+			start: 10 * 60,
+		});
+	});
+
+	it("moves the start and keeps a quarter hour at least", () => {
+		expect(resizedSpan(span, "start", 9 * 60 + 20)).toEqual({
+			end: 11 * 60,
+			start: 9 * 60 + 15,
+		});
+		expect(resizedSpan(span, "start", 12 * 60)).toEqual({
+			end: 11 * 60,
+			start: 10 * 60 + 45,
+		});
+		expect(resizedSpan(span, "end", 0)).toEqual({
+			end: 10 * 60 + 15,
+			start: 10 * 60,
+		});
+		expect(resizedSpan(span, "end", DAY_MINUTES + 50)).toEqual({
+			end: DAY_MINUTES,
+			start: 10 * 60,
+		});
 	});
 });

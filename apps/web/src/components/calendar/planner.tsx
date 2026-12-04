@@ -42,6 +42,7 @@ import {
 	daysBetween,
 	type EventTiming,
 	movedTo,
+	resizedTo,
 	shiftedByDays,
 } from "./event-draft";
 import type { useEventEditor } from "./event-editor";
@@ -49,12 +50,13 @@ import { useHourZoom } from "./hour-zoom";
 import { DayAgenda, MonthGrid } from "./month-grid";
 import { TaskTray, type TrayFilter } from "./task-tray";
 import {
+	type CalendarTask,
 	type DropPreview,
 	type GridActions,
 	TimeGrid,
 	taskLength,
 } from "./time-grid";
-import { useCalendarEvents, useUpdateEvent } from "./use-events";
+import { useCalendarEvents, useEventChanges } from "./use-events";
 
 export type CalendarView = "month" | "week";
 
@@ -323,6 +325,56 @@ function firstSelected(days: Date[], month: Date | null, today: Date): string {
 	return inRange ? key : dayKey(month ?? days[0] ?? today);
 }
 
+/**
+ * Tasks done on the days shown, each completed occurrence where it was
+ * planned, so the calendar keeps what happened as Google keeps past events.
+ */
+function useDoneTasks(days: Date[]) {
+	const first = days[0] ?? new Date();
+	const query = useQuery({
+		...trpc.task.doneInRange.queryOptions({
+			from: dayKey(first),
+			to: dayKey(days.at(-1) ?? first),
+		}),
+		refetchInterval: REFRESH_MS,
+	});
+	const rows = query.data ?? [];
+	return {
+		/** The task as it is stored, not as drawn on the occurrence's day. */
+		stored: (task: CalendarTask): Task =>
+			rows.find((item) => item.id === task.doneId)?.task ?? task,
+		tasks: rows.map(
+			(item): CalendarTask => ({
+				...item.task,
+				doneId: item.id,
+				scheduledDate: item.day,
+				scheduledTime: item.time,
+			})
+		),
+	};
+}
+
+/** What dragging the edge of an event or a timed task changes. */
+function useResizeActions(): Pick<
+	GridActions,
+	"onResizeEvent" | "onResizeTask"
+> {
+	const eventChanges = useEventChanges();
+	const updateTask = useUpdateTask(() =>
+		toast.error("タスクの時間を変えられませんでした")
+	);
+	return {
+		onResizeEvent: (event, day, edge, span) =>
+			eventChanges.retime(
+				event,
+				resizedTo(event, day, edge, span, currentTimeZone()),
+				"予定の時間を変更しました"
+			),
+		onResizeTask: (task, minutes) =>
+			updateTask.mutate({ estimateMinutes: minutes, id: task.id }),
+	};
+}
+
 /** The drag state of the planner and what a drop changes. */
 function usePlannerDrag(hourHeight: number, tasks: Task[]) {
 	const [preview, setPreview] = useState<DropPreview | null>(null);
@@ -334,7 +386,7 @@ function usePlannerDrag(hourHeight: number, tasks: Task[]) {
 	const updateTask = useUpdateTask(() =>
 		toast.error("タスクを動かせませんでした")
 	);
-	const updateEvent = useUpdateEvent();
+	const changes = useEventChanges();
 
 	const onDragStart = (event: DragStartEvent) => {
 		const item = draggedItem(event);
@@ -368,11 +420,7 @@ function usePlannerDrag(hourHeight: number, tasks: Task[]) {
 			const when =
 				target.kind === "tray" ? null : eventMove(item, target, start);
 			if (when) {
-				updateEvent.mutate({
-					calendarId: item.event.calendarId,
-					eventId: item.event.id,
-					when,
-				});
+				changes.retime(item.event, when, "予定を移動しました");
 			}
 			return;
 		}
@@ -417,7 +465,7 @@ function MonthView({
 	onSelect: (day: string) => void;
 	projects: Project[];
 	selected: string;
-	tasks: Task[];
+	tasks: CalendarTask[];
 	today: Date;
 }) {
 	return (
@@ -501,6 +549,7 @@ export function CalendarPlanner({
 		...trpc.task.list.queryOptions({ today: todayString, view: "today" }),
 		refetchInterval: REFRESH_MS,
 	});
+	const done = useDoneTasks(days);
 	const [filter, setFilter] = useState<TrayFilter>("period");
 	const [selected, setSelected] = useState(() =>
 		firstSelected(days, month, today)
@@ -529,12 +578,15 @@ export function CalendarPlanner({
 	});
 	const words = trayWords(view, isDesk);
 
+	const shownTasks: CalendarTask[] = [...tasks, ...done.tasks];
+	const resize = useResizeActions();
 	const actions: GridActions = {
 		canEdit: eventEditor.canEdit,
 		onCreate: eventEditor.openNew,
 		onEditEntry: openEntry,
 		onOpenEvent: eventEditor.openEvent,
-		onOpenTask: openEdit,
+		onOpenTask: (task) => openEdit(done.stored(task)),
+		...resize,
 	};
 
 	const drag = usePlannerDrag(hourHeight, tasks);
@@ -564,7 +616,7 @@ export function CalendarPlanner({
 			onSelect={setSelected}
 			projects={projects}
 			selected={selected}
-			tasks={tasks}
+			tasks={shownTasks}
 			today={today}
 		/>
 	) : (
@@ -577,7 +629,7 @@ export function CalendarPlanner({
 			preview={drag.preview}
 			projects={projects}
 			showDayHeader={isDesk}
-			tasks={tasks}
+			tasks={shownTasks}
 			today={today}
 			zoom={zoom}
 		/>

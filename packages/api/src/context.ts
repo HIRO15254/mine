@@ -30,6 +30,8 @@ export interface Context extends Record<string, unknown> {
 	db: Database;
 	fetch: FetchLike;
 	getGoogleAccessToken: GoogleAccessTokenResolver;
+	/** The server's Google Maps Platform key, when one is configured. */
+	mapsApiKey: string | null;
 	/** Current time in epoch milliseconds; injectable for tests. */
 	now: () => number;
 	resolveSession: SessionResolver;
@@ -38,6 +40,7 @@ export interface Context extends Record<string, unknown> {
 export interface ContextOptions {
 	fetch?: FetchLike;
 	getGoogleAccessToken?: GoogleAccessTokenResolver;
+	mapsApiKey?: string | null;
 	now?: () => number;
 }
 
@@ -54,6 +57,7 @@ export function createContextFactory(
 			db,
 			fetch: options.fetch ?? ((input, init) => fetch(input, init)),
 			getGoogleAccessToken: options.getGoogleAccessToken ?? noGoogleToken,
+			mapsApiKey: options.mapsApiKey || null,
 			now: options.now ?? Date.now,
 			resolveSession,
 		});

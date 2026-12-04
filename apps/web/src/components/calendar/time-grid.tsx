@@ -1,8 +1,14 @@
 import { useDraggable, useDroppable } from "@dnd-kit/core";
-import { IconChecklist, IconZoomIn, IconZoomOut } from "@tabler/icons-react";
-import { type CSSProperties, type MouseEvent, useEffect, useRef } from "react";
+import {
+	IconChecklist,
+	IconCircleCheckFilled,
+	IconZoomIn,
+	IconZoomOut,
+} from "@tabler/icons-react";
+import { type CSSProperties, useEffect, useRef } from "react";
 import { IconButton } from "@/components/ui/icon-button/icon-button";
 import {
+	addDays,
 	type DisplayEvent,
 	dayKey,
 	eventsOnDay,
@@ -26,6 +32,14 @@ import type { TimeEntry } from "@/lib/time";
 import { cn } from "@/lib/utils";
 
 import type { EventSeed } from "./event-draft";
+import {
+	CreateLayer,
+	EdgeHandle,
+	type MinuteSpan,
+	previewStyle,
+	spanLabel,
+	useEdgeResize,
+} from "./grid-gestures";
 import type { HourZoom } from "./hour-zoom";
 import { RAIL_WIDTH_PX, TimeRail } from "./time-rail";
 
@@ -44,8 +58,26 @@ export interface GridActions {
 	onCreate: (seed: Omit<EventSeed, "calendarId">) => void;
 	onEditEntry: (entry: TimeEntry) => void;
 	onOpenEvent: (event: DisplayEvent) => void;
-	onOpenTask: (task: Task) => void;
+	onOpenTask: (task: CalendarTask) => void;
+	/** An edge of a timed event dragged to a new time on `day`. */
+	onResizeEvent: (
+		event: DisplayEvent,
+		day: Date,
+		edge: "end" | "start",
+		span: MinuteSpan
+	) => void;
+	/** The bottom of a timed task dragged: its estimate becomes `minutes`. */
+	onResizeTask: (task: CalendarTask, minutes: number) => void;
 }
+
+/**
+ * A task as the calendar draws it. `doneId` marks one completed occurrence
+ * (its day and time are the occurrence's), drawn struck through and fixed.
+ */
+export type CalendarTask = Task & { doneId?: string };
+
+const taskKey = (task: CalendarTask) =>
+	task.doneId ? `done:${task.doneId}` : `task:${task.id}`;
 
 /** Where a dragged task would land, drawn as a ghost block. */
 export interface DropPreview {
@@ -66,53 +98,80 @@ function projectHue(task: Task, projects: Project[]): string {
 /** A task the person can drag onto the grid, as a chip or a timed block. */
 export function DraggableTask({
 	className,
+	hourHeight,
 	onOpen,
+	onResize,
 	projects,
 	short = false,
+	span,
 	style,
 	task,
 	variant,
 }: {
 	className?: string;
-	onOpen: (task: Task) => void;
+	/** With `span` and `onResize`: the block's bottom edge sets the estimate. */
+	hourHeight?: number;
+	onOpen: (task: CalendarTask) => void;
+	onResize?: (task: CalendarTask, minutes: number) => void;
 	projects: Project[];
 	/** A block too short for two lines puts its time beside the title. */
 	short?: boolean;
+	span?: MinuteSpan;
 	style?: CSSProperties;
-	task: Task;
+	task: CalendarTask;
 	variant: "block" | "chip";
 }) {
+	const done = task.doneId !== undefined;
 	const { attributes, isDragging, listeners, setNodeRef } = useDraggable({
 		data: { task },
-		id: `task:${task.id}`,
+		disabled: done,
+		id: taskKey(task),
+	});
+	const resizable = Boolean(!done && span && hourHeight && onResize);
+	const resize = useEdgeResize({
+		hourHeight: hourHeight ?? 60,
+		onCommit: (_edge, next) => onResize?.(task, next.end - next.start),
+		span: span ?? { end: 0, start: 0 },
 	});
 	const start = parseTime(task.scheduledTime);
+	const Icon = done ? IconCircleCheckFilled : IconChecklist;
 	return (
 		<button
-			{...attributes}
-			{...listeners}
-			aria-roledescription="ドラッグできるタスク"
+			{...(done ? {} : attributes)}
+			{...(done ? {} : listeners)}
+			aria-roledescription={done ? "完了したタスク" : "ドラッグできるタスク"}
 			className={cn(
-				"flex min-w-0 cursor-grab touch-manipulation items-start gap-1 border border-[color-mix(in_srgb,var(--c)_70%,transparent)] border-dashed bg-card text-left text-foreground outline-none focus-visible:shadow-[0_0_0_2px_var(--ring)] active:cursor-grabbing",
+				"flex min-w-0 touch-manipulation items-start gap-1 border border-[color-mix(in_srgb,var(--c)_70%,transparent)] border-dashed bg-card text-left text-foreground outline-none focus-visible:shadow-[0_0_0_2px_var(--ring)]",
+				done
+					? "cursor-pointer border-solid opacity-60"
+					: "cursor-grab active:cursor-grabbing",
 				variant === "block"
 					? "@container flex-col gap-0 overflow-hidden rounded-md px-1.5 py-0.5 text-xs data-[short]:flex-row data-[short]:items-center data-[short]:gap-1.5 data-[short]:py-0"
 					: "rounded-md px-1.5 py-1 text-xs",
 				isDragging && "opacity-40",
 				className
 			)}
+			data-done={done || undefined}
 			data-short={short || undefined}
 			data-slot="calendar-task"
 			onClick={() => onOpen(task)}
 			ref={setNodeRef}
-			style={{ "--c": projectHue(task, projects), ...style } as CSSProperties}
+			style={
+				{
+					"--c": projectHue(task, projects),
+					...previewStyle(style ?? {}, resize.preview, hourHeight ?? 60),
+				} as CSSProperties
+			}
 			type="button"
 		>
 			<span className="flex w-full min-w-0 items-center gap-1">
-				<IconChecklist
-					aria-hidden
-					className="size-3 shrink-0 text-[var(--c)]"
-				/>
-				<span className="min-w-0 flex-1 truncate font-medium">
+				<Icon aria-hidden className="size-3 shrink-0 text-[var(--c)]" />
+				<span
+					className={cn(
+						"min-w-0 flex-1 truncate font-medium",
+						done && "line-through"
+					)}
+				>
 					{task.title}
 				</span>
 			</span>
@@ -120,11 +179,19 @@ export function DraggableTask({
 				<span
 					className={cn(
 						"shrink-0 text-[11px] text-muted-foreground tabular-nums",
-						short && "@[9rem]:inline hidden"
+						short && !resize.preview && "@[9rem]:inline hidden"
 					)}
 				>
-					{formatTime(start)}–{formatTime(start + taskLength(task))}
+					{formatTime(start)}–
+					{formatTime(resize.preview?.end ?? start + taskLength(task))}
 				</span>
+			) : null}
+			{resizable ? (
+				<EdgeHandle
+					edge="end"
+					label="下端をドラッグして所要時間を変更"
+					props={resize.handle("end")}
+				/>
 			) : null}
 		</button>
 	);
@@ -147,19 +214,27 @@ const eventKey = (event: DisplayEvent) =>
 	`event:${event.calendarId}:${event.id}`;
 
 function EventBlock({
+	date,
 	day,
 	editable,
 	event,
+	hourHeight,
 	onOpen,
+	onResize,
 	short,
+	span,
 	style,
 	time,
 }: {
+	date: Date;
 	day: string;
 	editable: boolean;
 	event: DisplayEvent;
+	hourHeight: number;
 	onOpen: (event: DisplayEvent) => void;
+	onResize: GridActions["onResizeEvent"];
 	short: boolean;
+	span: MinuteSpan;
 	style: CSSProperties;
 	time: string;
 }) {
@@ -169,13 +244,24 @@ function EventBlock({
 		// An event over midnight shows in two columns.
 		id: `${eventKey(event)}:${day}`,
 	});
+	const resize = useEdgeResize({
+		hourHeight,
+		onCommit: (edge, next) => onResize(event, date, edge, next),
+		span,
+	});
+	// Only an edge that falls on this day moves from this column.
+	const dayStart = date.getTime();
+	const startsHere = Date.parse(event.start) >= dayStart;
+	const endsHere = Date.parse(event.end) <= addDays(date, 1).getTime();
+	const height = ((span.end - span.start) / 60) * hourHeight;
 	const className = cn(
 		"@container absolute flex flex-col overflow-hidden rounded-md border-l-[3px] px-1.5 py-0.5 text-left text-foreground text-xs no-underline",
-		short && "flex-row items-center gap-1.5 py-0",
-		isDragging && "opacity-40"
+		short && !resize.preview && "flex-row items-center gap-1.5 py-0",
+		isDragging && "opacity-40",
+		resize.preview && "shadow-[var(--shadow-lg)]"
 	);
 	const look = {
-		...style,
+		...previewStyle(style, resize.preview, hourHeight),
 		backgroundColor: `color-mix(in srgb, ${event.color} 18%, var(--card))`,
 		borderLeftColor: event.color,
 	};
@@ -195,7 +281,7 @@ function EventBlock({
 					short && "@[9rem]:inline hidden w-auto shrink-0"
 				)}
 			>
-				{time}
+				{resize.preview ? spanLabel(resize.preview) : time}
 				{event.location ? ` ${event.location}` : ""}
 			</span>
 		</>
@@ -220,6 +306,20 @@ function EventBlock({
 				type="button"
 			>
 				{content}
+				{startsHere && height >= 32 ? (
+					<EdgeHandle
+						edge="start"
+						label="上端をドラッグして開始時刻を変更"
+						props={resize.handle("start")}
+					/>
+				) : null}
+				{endsHere ? (
+					<EdgeHandle
+						edge="end"
+						label="下端をドラッグして終了時刻を変更"
+						props={resize.handle("end")}
+					/>
+				) : null}
 			</button>
 		);
 	}
@@ -287,7 +387,7 @@ function DayColumn({
 	nowMs: number;
 	preview: DropPreview | null;
 	projects: Project[];
-	tasks: Task[];
+	tasks: CalendarTask[];
 }) {
 	const key = dayKey(day);
 	const { isOver, setNodeRef } = useDroppable({
@@ -298,7 +398,14 @@ function DayColumn({
 	const timedTasks = tasks.flatMap((task) => {
 		const start = parseTime(task.scheduledTime);
 		return task.scheduledDate === key && start !== null
-			? [{ end: start + taskLength(task), key: `task:${task.id}`, start, task }]
+			? [
+					{
+						end: Math.min(start + taskLength(task), DAY_MINUTES),
+						key: taskKey(task),
+						start,
+						task,
+					},
+				]
 			: [];
 	});
 	const stackMinutes = Math.ceil((TITLE_PX / hourHeight) * 60);
@@ -309,9 +416,7 @@ function DayColumn({
 		])
 	);
 	// A click on the empty grid starts an event at that half hour.
-	const create = (event: MouseEvent<HTMLButtonElement>) => {
-		const offset =
-			event.clientY - event.currentTarget.getBoundingClientRect().top;
+	const create = (offset: number) => {
 		const minutes =
 			Math.floor(((offset / hourHeight) * 60) / CREATE_STEP_MINUTES) *
 			CREATE_STEP_MINUTES;
@@ -339,25 +444,34 @@ function DayColumn({
 				data-slot="day-items"
 				style={{ left: RAIL_WIDTH_PX }}
 			>
-				{/* Under the blocks: what a click on an empty spot lands on. */}
-				<button
-					aria-label={`${formatDayLabel(day)}に予定を追加`}
-					className="absolute inset-0 cursor-cell border-0 bg-transparent p-0 outline-none"
-					data-slot="add-event"
+				{/* Under the blocks: what a click or a drag on an empty spot lands on. */}
+				<CreateLayer
+					hourHeight={hourHeight}
+					label={`${formatDayLabel(day)}に予定を追加`}
 					onClick={create}
-					tabIndex={-1}
-					type="button"
+					onSelect={(span) =>
+						actions.onCreate({
+							allDay: false,
+							day: key,
+							endMinutes: span.end,
+							minutes: span.start,
+						})
+					}
 				/>
 				{timedEvents.map((item) => {
 					const place = placed.get(item.key);
 					return place ? (
 						<EventBlock
+							date={day}
 							day={key}
 							editable={actions.canEdit(item.event)}
 							event={item.event}
+							hourHeight={hourHeight}
 							key={item.key}
 							onOpen={actions.onOpenEvent}
+							onResize={actions.onResizeEvent}
 							short={((item.end - item.start) / 60) * hourHeight < TWO_LINES_PX}
+							span={{ end: item.end, start: item.start }}
 							style={blockStyle(place, hourHeight)}
 							time={formatEventTime(item.event, day)}
 						/>
@@ -368,10 +482,13 @@ function DayColumn({
 					return place ? (
 						<DraggableTask
 							className="absolute"
+							hourHeight={hourHeight}
 							key={item.key}
 							onOpen={actions.onOpenTask}
+							onResize={actions.onResizeTask}
 							projects={projects}
 							short={((item.end - item.start) / 60) * hourHeight < TWO_LINES_PX}
+							span={{ end: item.end, start: item.start }}
 							style={blockStyle(place, hourHeight)}
 							task={item.task}
 							variant="block"
@@ -477,7 +594,7 @@ function AllDayCell({
 	day: Date;
 	events: DisplayEvent[];
 	projects: Project[];
-	tasks: Task[];
+	tasks: CalendarTask[];
 }) {
 	const key = dayKey(day);
 	const { isOver, setNodeRef } = useDroppable({
@@ -517,7 +634,7 @@ function AllDayCell({
 			))}
 			{untimed.map((task) => (
 				<DraggableTask
-					key={task.id}
+					key={taskKey(task)}
 					onOpen={actions.onOpenTask}
 					projects={projects}
 					task={task}
@@ -581,7 +698,7 @@ export function TimeGrid({
 	preview: DropPreview | null;
 	projects: Project[];
 	showDayHeader: boolean;
-	tasks: Task[];
+	tasks: CalendarTask[];
 	today: Date;
 	zoom: HourZoom;
 }) {

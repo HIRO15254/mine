@@ -24,6 +24,8 @@ const event = (title: string, start: number, end: number) => ({
 	end: new Date(end).toISOString(),
 	description: null,
 	htmlLink: null,
+	colorId: null,
+	projectId: null,
 	recurring: false,
 	id: title,
 	location: null,

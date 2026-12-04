@@ -281,6 +281,8 @@ const event = (
 	end: new Date(`${end}+09:00`).toISOString(),
 	description: null,
 	htmlLink: null,
+	colorId: null,
+	projectId: null,
 	recurring: false,
 	id,
 	location: null,
@@ -298,7 +300,10 @@ const allEvents: Outputs["calendar"]["events"]["events"] = [
 		{ location: "工学部 3 号館" }
 	),
 	event("ev-2", "ゼミ発表", "2026-11-10T16:30:00", "2026-11-10T18:00:00", {
+		color: "#3f51b5",
+		colorId: "9",
 		location: "講義室 B",
+		projectId: "p-lab",
 	}),
 	event("ev-3", "夕食の買い出し", "2026-11-10T19:00:00", "2026-11-10T19:30:00"),
 	event(
@@ -325,6 +330,8 @@ const allEvents: Outputs["calendar"]["events"]["events"] = [
 		end: "2026-11-24",
 		description: null,
 		htmlLink: null,
+		colorId: null,
+		projectId: null,
 		recurring: false,
 		id: "ev-7",
 		location: null,
@@ -481,8 +488,30 @@ export const completions: Completion[] = [
 ];
 
 /** What each tRPC query returns. Mutations are answered with null. */
+/** Tasks done on the calendar's days: one, done this morning as planned. */
+const doneInRange = (input: unknown) => {
+	const { from, to } = input as { from: string; to: string };
+	const done = {
+		completedAt: Date.parse("2026-11-10T09:05:00+09:00"),
+		day: "2026-11-10",
+		id: "done-1",
+		task: task({
+			completedAt: "2026-11-10T00:05:00.000Z",
+			estimateMinutes: 45,
+			id: "t-done",
+			projectId: "p-lab",
+			scheduledDate: "2026-11-10",
+			scheduledTime: "08:00",
+			title: "実験ノートの整理",
+		}),
+		time: "08:00",
+	};
+	return done.day >= from && done.day <= to ? [done] : [];
+};
+
 export const queries: Record<string, (input: unknown) => unknown> = {
 	"calendar.calendars": () => calendars,
+	"calendar.places": () => ({ available: true, places: [] }),
 	"calendar.events": (input) => {
 		const { max, min } = timedRange(input);
 		return {
@@ -504,6 +533,7 @@ export const queries: Record<string, (input: unknown) => unknown> = {
 	"project.list": () => projects,
 	"rate.list": () => rates,
 	"task.completions": () => ({ items: completions, nextCursor: null }),
+	"task.doneInRange": doneInRange,
 	"task.list": taskList,
 	"thread.list": () => threads,
 	"time.current": () => entries.find((item) => item.endedAt === null) ?? null,

@@ -5,4 +5,6 @@ export type Bindings = Omit<Env, "CORS_ORIGIN"> & {
 	CORS_ORIGIN: string;
 	GOOGLE_CLIENT_ID: string;
 	GOOGLE_CLIENT_SECRET: string;
+	/** Places API (New) key for place suggestions; optional. */
+	GOOGLE_MAPS_API_KEY?: string;
 };

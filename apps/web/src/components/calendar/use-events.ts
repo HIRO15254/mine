@@ -1,3 +1,4 @@
+import { EVENT_COLORS, type EventColorId } from "@mine/api/google/colors";
 import {
 	type QueryClient,
 	type QueryKey,
@@ -9,12 +10,16 @@ import { TRPCClientError } from "@trpc/client";
 import { toast } from "sonner";
 
 import type { DisplayEvent, TimedRange } from "@/lib/calendar-time";
+import { currentTimeZone } from "@/lib/time";
 import { trpc } from "@/lib/trpc";
 
 import { connectGoogle, isCalendarNotConnected } from "./calendar-status";
-import type { EventTiming } from "./event-draft";
+import { type EventTiming, timingOf } from "./event-draft";
 
-type EventsData = { events: DisplayEvent[] } & Record<string, unknown>;
+type EventsData = {
+	calendars?: Array<{ color: string; id: string }>;
+	events: DisplayEvent[];
+} & Record<string, unknown>;
 type Snapshot = [QueryKey, EventsData | undefined][];
 
 export function useCalendarEvents(range: TimedRange) {
@@ -78,11 +83,26 @@ function restoreEvents(queryClient: QueryClient, snapshot?: Snapshot) {
 
 function editEvents(
 	queryClient: QueryClient,
-	edit: (events: DisplayEvent[]) => DisplayEvent[]
+	edit: (
+		events: DisplayEvent[],
+		calendarColor: (id: string) => string
+	) => DisplayEvent[]
 ) {
-	queryClient.setQueriesData<EventsData>({ queryKey: eventsKey() }, (data) =>
-		data ? { ...data, events: edit(data.events) } : data
-	);
+	queryClient.setQueriesData<EventsData>({ queryKey: eventsKey() }, (data) => {
+		if (!data) {
+			return data;
+		}
+		const colors = new Map(
+			(data.calendars ?? []).map((calendar) => [calendar.id, calendar.color])
+		);
+		return {
+			...data,
+			events: edit(
+				data.events,
+				(id) => colors.get(id) ?? "var(--primary-text)"
+			),
+		};
+	});
 }
 
 const sameEvent =
@@ -120,9 +140,11 @@ export function useUpdateEvent(
 			onMutate: async (input) => {
 				const snapshot = await snapshotEvents(queryClient);
 				const matches = sameEvent(input.calendarId, input.eventId);
-				editEvents(queryClient, (events) =>
+				editEvents(queryClient, (events, calendarColor) =>
 					events.map((event) =>
-						matches(event) ? changed(event, input) : event
+						matches(event)
+							? changed(event, input, calendarColor(event.calendarId))
+							: event
 					)
 				);
 				return { snapshot };
@@ -140,13 +162,25 @@ export function useUpdateEvent(
 function changed(
 	event: DisplayEvent,
 	input: {
+		colorId?: EventColorId | null;
 		description?: string | null;
 		location?: string | null;
+		projectId?: string | null;
 		title?: string;
 		when?: EventTiming;
-	}
+	},
+	calendarColor: string
 ): DisplayEvent {
 	const next = { ...event };
+	if (input.colorId !== undefined) {
+		next.colorId = input.colorId;
+		next.color = input.colorId
+			? EVENT_COLORS[input.colorId].hex
+			: calendarColor;
+	}
+	if (input.projectId !== undefined) {
+		next.projectId = input.projectId;
+	}
 	if (input.title !== undefined) {
 		next.title = input.title;
 	}
@@ -186,4 +220,66 @@ export function useDeleteEvent(
 			onSettled: invalidate,
 		})
 	);
+}
+
+/**
+ * Changes made straight on the calendar (a drag, a resize, a delete), each
+ * with 元に戻す in its toast, as Google Calendar offers.
+ */
+export function useEventChanges() {
+	const update = useUpdateEvent();
+	const remove = useDeleteEvent();
+	const create = useCreateEvent({});
+
+	const retime = (event: DisplayEvent, when: EventTiming, message: string) => {
+		const before = timingOf(event, currentTimeZone());
+		const target = { calendarId: event.calendarId, eventId: event.id };
+		update.mutate(
+			{ ...target, when },
+			{
+				onSuccess: () =>
+					toast.success(message, {
+						action: {
+							label: "元に戻す",
+							onClick: () => update.mutate({ ...target, when: before }),
+						},
+					}),
+			}
+		);
+	};
+
+	/**
+	 * Deletes the event. 元に戻す adds it again (Google gives it a new id); a
+	 * repeating occurrence cannot come back that way, so it offers none.
+	 */
+	const erase = (event: DisplayEvent) => {
+		remove.mutate(
+			{ calendarId: event.calendarId, eventId: event.id },
+			{
+				onSuccess: () =>
+					toast.success(
+						"予定を削除しました",
+						event.recurring
+							? undefined
+							: {
+									action: {
+										label: "元に戻す",
+										onClick: () =>
+											create.mutate({
+												calendarId: event.calendarId,
+												colorId: event.colorId,
+												description: event.description,
+												location: event.location,
+												projectId: event.projectId,
+												title: event.title || "（タイトルなし）",
+												when: timingOf(event, currentTimeZone()),
+											}),
+									},
+								}
+					),
+			}
+		);
+	};
+
+	return { erase, isDeleting: remove.isPending, retime };
 }

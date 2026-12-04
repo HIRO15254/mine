@@ -9,6 +9,7 @@ import {
 	isNotNull,
 	isNull,
 	lt,
+	lte,
 	or,
 	sql,
 } from "drizzle-orm";
@@ -250,6 +251,55 @@ export const taskRouter = router({
 			};
 		}),
 
+	/**
+	 * Completed occurrences planned at a time on a day from `from` to `to`
+	 * (inclusive), for the calendar: one per completion, so each done
+	 * occurrence of a recurring task shows on its own day.
+	 */
+	doneInRange: protectedProcedure
+		.input(z.object({ from: dayKey, to: dayKey }))
+		.query(async ({ ctx, input }) => {
+			const userId = ctx.session.user.id;
+			const time = sql<
+				string | null
+			>`coalesce(${taskCompletion.scheduledTime}, ${task.scheduledTime})`;
+			const [rows, labels] = await Promise.all([
+				ctx.db
+					.select({
+						completedAt: taskCompletion.completedAt,
+						day: taskCompletion.scheduledDate,
+						id: taskCompletion.id,
+						task,
+						time,
+					})
+					.from(taskCompletion)
+					.innerJoin(task, eq(task.id, taskCompletion.taskId))
+					.where(
+						and(
+							eq(task.userId, userId),
+							gte(taskCompletion.scheduledDate, input.from),
+							lte(taskCompletion.scheduledDate, input.to),
+							isNotNull(time)
+						)
+					)
+					.orderBy(taskCompletion.scheduledDate, time),
+				labelsByTask(ctx, userId),
+			]);
+			return rows.flatMap((row) =>
+				row.day && row.time
+					? [
+							{
+								completedAt: row.completedAt.getTime(),
+								day: row.day,
+								id: row.id,
+								task: toTask(row.task, labels.get(row.task.id) ?? []),
+								time: row.time,
+							},
+						]
+					: []
+			);
+		}),
+
 	create: protectedProcedure
 		.input(z.object(taskFields))
 		.mutation(async ({ ctx, input }) => {
@@ -364,6 +414,7 @@ export const taskRouter = router({
 							startDate: task.startDate,
 							scheduledDate: task.scheduledDate,
 							deadline: task.deadline,
+							scheduledTime: task.scheduledTime,
 						})
 						.from(task)
 						.where(asRead)

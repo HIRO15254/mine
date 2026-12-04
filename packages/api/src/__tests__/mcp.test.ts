@@ -496,6 +496,81 @@ describe("MCP tools", () => {
 		expect(mixed.isError).toBe(true);
 	});
 
+	it("ties an event to a project and gives it the project's color", async () => {
+		const { call, env } = await setup();
+		const writes: Record<string, unknown>[] = [];
+		const answer = (input: Record<string, unknown>) => {
+			writes.push(input);
+			return Promise.resolve({
+				allDay: false,
+				calendarId: "me",
+				colorId: input.colorId ?? null,
+				end: "2026-11-06T03:00:00Z",
+				id: "e1",
+				location: null,
+				projectId: input.projectId ?? null,
+				start: "2026-11-06T02:00:00Z",
+				title: "ゼミ",
+			});
+		};
+		env.caller = {
+			calendar: {
+				calendars: () =>
+					Promise.resolve([
+						{ id: "me", name: "マイ", primary: true, writable: true },
+					]),
+				createEvent: answer,
+				updateEvent: answer,
+			},
+			project: {
+				list: () =>
+					Promise.resolve([
+						{ color: "chart-2", id: "p1", name: "大学", parentId: null },
+					]),
+			},
+		} as unknown as ToolEnv["caller"];
+		const times = {
+			end: "2026-11-06T12:00:00+09:00",
+			start: "2026-11-06T11:00:00+09:00",
+		};
+
+		const added = await call("add_event", {
+			...times,
+			project: "大学",
+			repeat: "weekly",
+			title: "ゼミ",
+		});
+		const painted = await call("update_event", {
+			calendarId: "me",
+			color: "トマト",
+			id: "e1",
+		});
+		const cleared = await call("update_event", {
+			calendarId: "me",
+			color: null,
+			id: "e1",
+			project: null,
+		});
+		const wrong = await call("update_event", {
+			calendarId: "me",
+			color: "むらさき",
+			id: "e1",
+		});
+
+		expect(writes[0]).toMatchObject({
+			colorId: "10",
+			projectId: "p1",
+			repeat: "weekly",
+		});
+		expect(added.data).toMatchObject({ color: "バジル", project: "大学" });
+		expect(writes[1]).toMatchObject({ colorId: "11", projectId: undefined });
+		expect(painted.data).toMatchObject({ color: "トマト" });
+		expect(writes[2]).toMatchObject({ colorId: null, projectId: null });
+		expect(cleared.data).not.toHaveProperty("color");
+		expect(wrong).toMatchObject({ isError: true });
+		expect(wrong.text).toContain("Unknown color");
+	});
+
 	it("changes an event only with start and end together", async () => {
 		const { call, env } = await setup();
 		const updates: unknown[] = [];

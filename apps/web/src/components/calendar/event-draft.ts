@@ -1,3 +1,4 @@
+import type { EventColorId } from "@mine/api/google/colors";
 import type { RouterInputs } from "@mine/api/routers/index";
 
 import {
@@ -12,6 +13,9 @@ import { formatTime } from "@/lib/day-grid";
 import { combineDayAndTime } from "@/lib/time";
 
 export type EventTiming = RouterInputs["calendar"]["createEvent"]["when"];
+export type EventRepeat = NonNullable<
+	RouterInputs["calendar"]["createEvent"]["repeat"]
+>;
 
 const MINUTE = 60_000;
 const DAY = 86_400_000;
@@ -22,21 +26,32 @@ const LAST_MINUTE = 23 * 60 + 59;
 export interface EventDraft {
 	allDay: boolean;
 	calendarId: string;
+	/** Google's color id, or null for the calendar's color. */
+	colorId: EventColorId | null;
 	description: string;
 	/** The last day, inclusive, also for all-day events. */
 	endDay: string;
 	endTime: string;
 	location: string;
+	projectId: string | null;
+	/** How a new event repeats; an existing one keeps what it has. */
+	repeat: EventRepeat | "none";
 	startDay: string;
 	startTime: string;
 	title: string;
 }
 
-/** Where a new event starts: the day, and the minute when picked on the grid. */
+/**
+ * Where a new event starts: the day, and the minutes when picked or dragged
+ * out on the grid; or a whole draft, when an event is copied.
+ */
 export interface EventSeed {
 	allDay: boolean;
 	calendarId: string;
+	copy?: EventDraft;
 	day: string;
+	/** The end, in minutes into the day, of a span dragged out on the grid. */
+	endMinutes?: number;
 	minutes?: number;
 }
 
@@ -52,8 +67,11 @@ export function draftFromEvent(
 	if (event) {
 		const base = {
 			calendarId: event.calendarId,
+			colorId: event.colorId,
 			description: event.description ?? "",
 			location: event.location ?? "",
+			projectId: event.projectId,
+			repeat: "none" as const,
 			title: event.title,
 		};
 		if (event.allDay) {
@@ -77,14 +95,25 @@ export function draftFromEvent(
 			startTime: formatClock(start),
 		};
 	}
+	if (seed.copy) {
+		return { ...seed.copy, calendarId: seed.calendarId, repeat: "none" };
+	}
 	const minutes = seed.minutes ?? 9 * 60;
+	const end = seed.endMinutes ?? minutes + NEW_EVENT_MINUTES;
+	// A span dragged to midnight ends at the start of the next day.
+	const endsNextDay = end >= 24 * 60 && seed.endMinutes !== undefined;
 	return {
 		allDay: seed.allDay,
 		calendarId: seed.calendarId,
+		colorId: null,
 		description: "",
-		endDay: seed.day,
-		endTime: formatTime(Math.min(minutes + NEW_EVENT_MINUTES, LAST_MINUTE)),
+		endDay: endsNextDay ? shiftDay(seed.day, 1) : seed.day,
+		endTime: endsNextDay
+			? formatTime(0)
+			: formatTime(Math.min(end, LAST_MINUTE)),
 		location: "",
+		projectId: null,
+		repeat: "none",
 		startDay: seed.day,
 		startTime: formatTime(minutes),
 		title: "",
@@ -121,9 +150,12 @@ export function moveStart(
 
 export type EventFields =
 	| {
+			colorId: EventColorId | null;
 			description: string | null;
 			error?: undefined;
 			location: string | null;
+			projectId: string | null;
+			repeat: EventRepeat | null;
 			title: string;
 			when: EventTiming;
 	  }
@@ -136,8 +168,11 @@ export function eventFields(draft: EventDraft, timeZone: string): EventFields {
 		return { error: "タイトルを入力してください" };
 	}
 	const rest = {
+		colorId: draft.colorId,
 		description: draft.description.trim() ? draft.description : null,
 		location: draft.location.trim() || null,
+		projectId: draft.projectId,
+		repeat: draft.repeat === "none" ? null : draft.repeat,
 		title,
 	};
 	if (draft.allDay) {
@@ -190,6 +225,34 @@ export function movedTo(
 		start: new Date(start).toISOString(),
 		timeZone,
 	};
+}
+
+/**
+ * A timed event with one edge moved to `span` on `day`; the other edge stays
+ * where it is, so an event over midnight keeps its other day.
+ */
+export function resizedTo(
+	event: DisplayEvent,
+	day: Date,
+	edge: "end" | "start",
+	span: { end: number; start: number },
+	timeZone: string
+): EventTiming {
+	const at = (minutes: number) =>
+		new Date(startOfDay(day).getTime() + minutes * MINUTE).toISOString();
+	return {
+		allDay: false,
+		end: edge === "end" ? at(span.end) : event.end,
+		start: edge === "start" ? at(span.start) : event.start,
+		timeZone,
+	};
+}
+
+/** When the event happens now, to put it back after a change. */
+export function timingOf(event: DisplayEvent, timeZone: string): EventTiming {
+	return event.allDay
+		? { allDay: true, end: event.end, start: event.start }
+		: { allDay: false, end: event.end, start: event.start, timeZone };
 }
 
 /** The event moved by whole days, keeping its times. */

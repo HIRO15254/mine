@@ -3,3 +3,5 @@ BETTER_AUTH_URL=http://localhost:8787
 GOOGLE_CLIENT_ID=
 GOOGLE_CLIENT_SECRET=
 ALLOWED_EMAILS=you@example.com
+# Optional: Places API (New) key for place suggestions in the event editor
+GOOGLE_MAPS_API_KEY=

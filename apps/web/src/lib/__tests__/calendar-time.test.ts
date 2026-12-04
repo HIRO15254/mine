@@ -22,6 +22,8 @@ function event(overrides: Partial<DisplayEvent>): DisplayEvent {
 		end: "2026-11-05T11:00:00+09:00",
 		description: null,
 		htmlLink: null,
+		colorId: null,
+		projectId: null,
 		recurring: false,
 		id: "e",
 		location: null,

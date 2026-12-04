@@ -3,7 +3,15 @@ import { z } from "zod";
 
 import { formatDuration, formatLocalTime } from "../format";
 import {
+	EVENT_COLOR_ORDER,
+	EVENT_COLORS,
+	type EventColorId,
+	isEventColorId,
+	PROJECT_EVENT_COLOR,
+} from "../google/colors";
+import {
 	calendarId,
+	EVENT_REPEATS,
 	eventDescription,
 	eventId,
 	eventLocation,
@@ -583,6 +591,9 @@ const listEvents = defineTool({
 			timeMax: new Date(range.to).toISOString(),
 			timeMin: new Date(range.from).toISOString(),
 		});
+		const projects = result.events.some((event) => event.projectId)
+			? await env.caller.project.list()
+			: [];
 		const names = new Map(result.calendars.map((item) => [item.id, item.name]));
 		return {
 			events: result.events
@@ -592,6 +603,7 @@ const listEvents = defineTool({
 						allDay: event.allDay || undefined,
 						calendar: names.get(event.calendarId),
 						calendarId: event.calendarId,
+						color: event.colorId ? EVENT_COLORS[event.colorId].name : undefined,
 						description: event.description,
 						// Google ends an all-day event on the day after its last.
 						end: event.allDay
@@ -599,6 +611,7 @@ const listEvents = defineTool({
 							: formatLocalTime(Date.parse(event.end), env.timeZone),
 						location: event.location,
 						id: event.id,
+						project: projectPath(projects, event.projectId),
 						recurring: event.recurring || undefined,
 						start: event.allDay
 							? event.start
@@ -630,18 +643,68 @@ function eventTimes(start: string, end: string, timeZone: string) {
 		: { allDay: false as const, end, start, timeZone };
 }
 
+const eventColor = z
+	.string()
+	.trim()
+	.min(1)
+	.describe(
+		`Google Calendar color: ${EVENT_COLOR_ORDER.map((id) => EVENT_COLORS[id].name).join(", ")}, or its id 1-11`
+	);
+
+function resolveColor(value: string): EventColorId {
+	if (isEventColorId(value)) {
+		return value;
+	}
+	const found = EVENT_COLOR_ORDER.find((id) => EVENT_COLORS[id].name === value);
+	if (!found) {
+		const names = EVENT_COLOR_ORDER.map((id) => EVENT_COLORS[id].name);
+		fail(`Unknown color "${value}". Colors: ${names.join(", ")}`);
+	}
+	return found;
+}
+
+/**
+ * The project and color an event is written with. A project given without
+ * a color also gives the event the project's color, as the web app does.
+ */
+async function eventStyle(
+	env: ToolEnv,
+	input: { color?: string | null; project?: string | null }
+) {
+	const projects = input.project ? await env.caller.project.list() : [];
+	const project = input.project
+		? resolveProject(projects, input.project)
+		: undefined;
+	let colorId: EventColorId | null | undefined;
+	if (input.color === null) {
+		colorId = null;
+	} else if (input.color) {
+		colorId = resolveColor(input.color);
+	} else if (project) {
+		colorId = PROJECT_EVENT_COLOR[project.color];
+	}
+	return {
+		colorId,
+		projectId: input.project === null ? null : project?.id,
+		projects,
+	};
+}
+
 function describeEvent(
 	event: Awaited<ReturnType<Caller["calendar"]["createEvent"]>>,
-	timeZone: string
+	timeZone: string,
+	projects: Project[] = []
 ) {
 	return compact({
 		allDay: event.allDay || undefined,
 		calendarId: event.calendarId,
+		color: event.colorId ? EVENT_COLORS[event.colorId].name : undefined,
 		end: event.allDay
 			? addDays(event.end, -1)
 			: formatLocalTime(Date.parse(event.end), timeZone),
 		id: event.id,
 		location: event.location,
+		project: projectPath(projects, event.projectId),
 		start: event.allDay
 			? event.start
 			: formatLocalTime(Date.parse(event.start), timeZone),
@@ -653,7 +716,7 @@ const addEvent = defineTool({
 	name: "add_event",
 	title: "予定を追加",
 	description:
-		"Adds an event to Google Calendar: the primary calendar unless calendar names another one the user can edit. For an all-day event give dates, end being the last day (the same day for one day).",
+		"Adds an event to Google Calendar: the primary calendar unless calendar names another one the user can edit. For an all-day event give dates, end being the last day (the same day for one day). A project ties the event to a Mine project and, without a color, gives it the project's color.",
 	annotations: { openWorldHint: true },
 	input: z.object({
 		calendar: z
@@ -662,9 +725,15 @@ const addEvent = defineTool({
 			.min(1)
 			.optional()
 			.describe("Calendar name or id; the primary calendar by default"),
+		color: eventColor.optional(),
 		description: eventDescription.optional(),
 		end: eventEdge,
 		location: eventLocation.optional(),
+		project: projectRef.optional(),
+		repeat: z
+			.enum(EVENT_REPEATS)
+			.optional()
+			.describe("Makes it a repeating event, on the start's weekday or day"),
 		start: eventEdge,
 		title: eventTitle,
 	}),
@@ -685,14 +754,18 @@ const addEvent = defineTool({
 		if (!calendar.writable) {
 			fail(`The calendar "${calendar.name}" cannot be edited`);
 		}
+		const style = await eventStyle(env, input);
 		const event = await env.caller.calendar.createEvent({
 			calendarId: calendar.id,
+			colorId: style.colorId,
 			description: input.description,
 			location: input.location,
+			projectId: style.projectId,
+			repeat: input.repeat,
 			title: input.title,
 			when: eventTimes(input.start, input.end, env.timeZone),
 		});
-		return describeEvent(event, env.timeZone);
+		return describeEvent(event, env.timeZone, style.projects);
 	},
 });
 
@@ -700,14 +773,16 @@ const updateEvent = defineTool({
 	name: "update_event",
 	title: "予定を変更",
 	description:
-		"Changes a Google Calendar event found with list_events. Fields left out stay; give start and end together. On a repeating event only that occurrence changes.",
+		"Changes a Google Calendar event found with list_events. Fields left out stay; give start and end together. On a repeating event only that occurrence changes. color null goes back to the calendar's color; project null unties the project. A new project without a color also gives the event the project's color.",
 	annotations: { idempotentHint: true, openWorldHint: true },
 	input: z.object({
 		calendarId,
+		color: eventColor.nullish(),
 		description: eventDescription.optional(),
 		end: eventEdge.optional(),
 		id: eventId,
 		location: eventLocation.optional(),
+		project: projectRef.nullish(),
 		start: eventEdge.optional(),
 		title: eventTitle.optional(),
 	}),
@@ -715,18 +790,21 @@ const updateEvent = defineTool({
 		if ((input.start === undefined) !== (input.end === undefined)) {
 			fail("Give start and end together");
 		}
+		const style = await eventStyle(env, input);
 		const event = await env.caller.calendar.updateEvent({
 			calendarId: input.calendarId,
+			colorId: style.colorId,
 			description: input.description,
 			eventId: input.id,
 			location: input.location,
+			projectId: style.projectId,
 			title: input.title,
 			when:
 				input.start && input.end
 					? eventTimes(input.start, input.end, env.timeZone)
 					: undefined,
 		});
-		return describeEvent(event, env.timeZone);
+		return describeEvent(event, env.timeZone, style.projects);
 	},
 });
 

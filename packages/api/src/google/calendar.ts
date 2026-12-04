@@ -1,3 +1,8 @@
+import { EVENT_COLORS, type EventColorId, isEventColorId } from "./colors";
+
+/** The private extended property that ties an event to a Mine project. */
+export const PROJECT_PROPERTY = "mineProjectId";
+
 export type FetchLike = (
 	input: RequestInfo | URL,
 	init?: RequestInit
@@ -48,12 +53,16 @@ export interface CalendarEvent {
 	calendarId: string;
 	/** The event's own color, when it has one; otherwise its calendar's. */
 	color?: string;
+	/** Google's color id when the event has its own color, else null. */
+	colorId: EventColorId | null;
 	description: string | null;
 	/** Exclusive end: an ISO date-time, or YYYY-MM-DD for all-day events. */
 	end: string;
 	htmlLink: string | null;
 	id: string;
 	location: string | null;
+	/** The Mine project the event belongs to, kept on the event in Google. */
+	projectId: string | null;
 	/** One occurrence of a repeating event; a change touches only this one. */
 	recurring: boolean;
 	/** An ISO date-time, or YYYY-MM-DD for all-day events. */
@@ -73,8 +82,13 @@ export interface EventTiming {
 
 /** What Mine writes on an event. Leaving a field out keeps it. */
 export interface EventChanges {
+	/** Null goes back to the calendar's color. */
+	colorId?: EventColorId | null;
 	description?: string | null;
 	location?: string | null;
+	projectId?: string | null;
+	/** RRULE lines; only when the event is created. */
+	recurrence?: string[];
 	title?: string;
 	when?: EventTiming;
 }
@@ -106,6 +120,7 @@ interface GoogleEvent {
 	colorId?: string;
 	description?: string;
 	end?: EventDateTime;
+	extendedProperties?: { private?: Record<string, string> };
 	htmlLink?: string;
 	id: string;
 	location?: string;
@@ -121,24 +136,6 @@ interface EventsResponse {
 }
 
 const DEFAULT_COLOR = "#4285f4";
-
-/**
- * Event colors as Google Calendar draws them today (Lavender … Tomato). The
- * API's /colors endpoint still serves the older, paler palette.
- */
-const EVENT_COLORS: Record<string, string> = {
-	"1": "#7986cb",
-	"2": "#33b679",
-	"3": "#8e24aa",
-	"4": "#e67c73",
-	"5": "#f6bf26",
-	"6": "#f4511e",
-	"7": "#039be5",
-	"8": "#616161",
-	"9": "#3f51b5",
-	"10": "#0b8043",
-	"11": "#d50000",
-};
 
 /** The error a refused request stands for. */
 async function failure(response: Response): Promise<Error> {
@@ -310,6 +307,19 @@ function toGoogleBody(changes: EventChanges): Record<string, unknown> {
 	if (changes.description !== undefined) {
 		body.description = changes.description ?? "";
 	}
+	if (changes.colorId !== undefined) {
+		// Null clears the field in a patch: the calendar's color again.
+		body.colorId = changes.colorId;
+	}
+	if (changes.projectId !== undefined) {
+		// A patch merges private properties, so "no project" is written as "".
+		body.extendedProperties = {
+			private: { [PROJECT_PROPERTY]: changes.projectId ?? "" },
+		};
+	}
+	if (changes.recurrence?.length) {
+		body.recurrence = changes.recurrence;
+	}
 	if (changes.when) {
 		const { allDay, end, start, timeZone } = changes.when;
 		const edge = (value: string) =>
@@ -350,16 +360,18 @@ function toCalendarEvent(
 	if (!(start && end)) {
 		return null;
 	}
-	const color = item.colorId ? EVENT_COLORS[item.colorId] : undefined;
+	const colorId = isEventColorId(item.colorId) ? item.colorId : null;
 	return {
 		allDay: !item.start?.dateTime,
 		calendarId,
-		...(color ? { color } : {}),
+		...(colorId ? { color: EVENT_COLORS[colorId].hex } : {}),
+		colorId,
 		description: item.description || null,
 		end,
 		htmlLink: item.htmlLink ?? null,
 		id: item.id,
 		location: item.location || null,
+		projectId: item.extendedProperties?.private?.[PROJECT_PROPERTY] || null,
 		recurring: item.recurringEventId !== undefined,
 		start,
 		title: item.summary ?? "",

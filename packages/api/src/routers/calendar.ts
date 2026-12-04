@@ -12,15 +12,20 @@ import {
 	GoogleCalendarForbiddenError,
 	GoogleCalendarNotFoundError,
 } from "../google/calendar";
+import { suggestPlaces } from "../google/places";
 import {
 	calendarId,
+	eventColorId,
 	eventDescription,
 	eventId,
 	eventLocation,
+	eventRepeat,
 	eventTiming,
 	eventTitle,
+	repeatRule,
 } from "../google/schema";
 import { protectedProcedure, router } from "../index";
+import { assertProject } from "../projects/owned";
 import { MAX_LIST_SPAN } from "../time/schema";
 
 /** Shown to the web client so it can offer to reconnect Google. */
@@ -154,27 +159,39 @@ export const calendarRouter = router({
 		})
 	),
 
-	/** Adds an event to one of the user's writable calendars. */
+	/**
+	 * Adds an event to one of the user's writable calendars. A project is
+	 * kept on the event in Google, so Mine stores nothing of it.
+	 */
 	createEvent: protectedProcedure
 		.input(
 			z.object({
 				calendarId,
+				colorId: eventColorId.nullish(),
 				description: eventDescription.nullish(),
 				location: eventLocation.nullish(),
+				projectId: z.string().min(1).nullish(),
+				repeat: eventRepeat.nullish(),
 				title: eventTitle,
 				when: eventTiming,
 			})
 		)
-		.mutation(({ ctx, input }) =>
-			withGoogle(ctx, (client) =>
+		.mutation(async ({ ctx, input }) => {
+			if (input.projectId) {
+				await assertProject(ctx, ctx.session.user.id, input.projectId);
+			}
+			return withGoogle(ctx, (client) =>
 				client.insertEvent(input.calendarId, {
 					description: input.description ?? null,
 					location: input.location ?? null,
 					title: input.title,
 					when: input.when,
+					...(input.colorId ? { colorId: input.colorId } : {}),
+					...(input.projectId ? { projectId: input.projectId } : {}),
+					...(input.repeat ? { recurrence: repeatRule(input.repeat) } : {}),
 				})
-			)
-		),
+			);
+		}),
 
 	/**
 	 * Changes an event. Fields left out stay as they are; one occurrence of a
@@ -184,18 +201,56 @@ export const calendarRouter = router({
 		.input(
 			z.object({
 				calendarId,
+				colorId: eventColorId.nullish(),
 				description: eventDescription.nullish(),
 				eventId,
 				location: eventLocation.nullish(),
+				projectId: z.string().min(1).nullish(),
 				title: eventTitle.optional(),
 				when: eventTiming.optional(),
 			})
 		)
-		.mutation(({ ctx, input }) => {
+		.mutation(async ({ ctx, input }) => {
+			if (input.projectId) {
+				await assertProject(ctx, ctx.session.user.id, input.projectId);
+			}
 			const { calendarId: calendar, eventId: event, ...changes } = input;
 			return withGoogle(ctx, (client) =>
 				client.patchEvent(calendar, event, changes)
 			);
+		}),
+
+	/**
+	 * Places matching what is typed in an event's location, from Google Maps.
+	 * `available` is false when the server has no Maps key, so the editor
+	 * keeps a plain text field.
+	 */
+	places: protectedProcedure
+		.input(
+			z.object({
+				query: z.string().trim().max(200),
+				sessionToken: z.string().min(1).max(64).optional(),
+			})
+		)
+		.query(async ({ ctx, input }) => {
+			if (!ctx.mapsApiKey) {
+				return { available: false, places: [] };
+			}
+			if (input.query.length < 2) {
+				return { available: true, places: [] };
+			}
+			try {
+				return {
+					available: true,
+					places: await suggestPlaces(ctx.fetch, ctx.mapsApiKey, input),
+				};
+			} catch (error) {
+				throw new TRPCError({
+					cause: error,
+					code: "BAD_GATEWAY",
+					message: "Place suggestions are unavailable",
+				});
+			}
 		}),
 
 	deleteEvent: protectedProcedure

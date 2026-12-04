@@ -128,6 +128,8 @@ export const taskCompletion = sqliteTable(
 		startDate: text("start_date"),
 		scheduledDate: text("scheduled_date"),
 		deadline: text("deadline"),
+		/** The occurrence's time (HH:MM), so the calendar can show it once done. */
+		scheduledTime: text("scheduled_time"),
 	},
 	(table) => [index("task_completion_task_idx").on(table.taskId)]
 );

@@ -51,7 +51,10 @@ gh secret set CLOUDFLARE_API_TOKEN
    bunx wrangler secret put GOOGLE_CLIENT_ID
    bunx wrangler secret put GOOGLE_CLIENT_SECRET
    bunx wrangler secret put ALLOWED_EMAILS        # カンマ区切り
+   bunx wrangler secret put GOOGLE_MAPS_API_KEY   # 任意。予定の場所の候補に使う
    ```
+
+   `GOOGLE_MAPS_API_KEY` は、同じ Google Cloud プロジェクトで「Places API (New)」を有効にして作った API キーです。サーバーからだけ使うので、キーの制限は「API の制限」で Places API (New) だけにします（HTTP リファラーの制限は付けません）。Cloudflare ダッシュボードの Worker → 設定 → 変数とシークレットから入れても同じです。無ければ場所は手入力だけになります。
 
 `BETTER_AUTH_URL` は deploy 時に `PRODUCTION_API_URL` から自動で設定されます。ローカルでは `apps/server/.dev.vars.example` を `.dev.vars` にコピーして値を入れます。
 

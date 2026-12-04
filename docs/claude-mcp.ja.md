@@ -20,9 +20,9 @@ MCP の URL: `https://api.mine.hiro15254.com/mcp`
 | `update_time_entry` | 記録を変更（開始・終了の時刻、説明、プロジェクト、請求対象） |
 | `delete_time_entry` | 記録を削除 |
 | `time_report` | 期間の記録をプロジェクト別・日別に集計（金額つき）。62 日以内なら記録の一覧も出ます |
-| `list_events` | Google カレンダーの予定を見る |
-| `add_event` | Google カレンダーに予定を追加（指定がなければメインのカレンダー） |
-| `update_event` | 予定を変更（繰り返しの予定はその回だけ） |
+| `list_events` | Google カレンダーの予定を見る（色とプロジェクトつき） |
+| `add_event` | Google カレンダーに予定を追加（指定がなければメインのカレンダー）。色、プロジェクト、繰り返しも付けられ、プロジェクトだけ指定するとその色になります |
+| `update_event` | 予定を変更（繰り返しの予定はその回だけ）。色とプロジェクトも変えられ、null で外します |
 | `delete_event` | 予定を削除（繰り返しの予定はその回だけ） |
 | `report_thread_status` | その会話の状況（作業中・あなた待ち・完了）を Mine に記録 |
 | `list_threads` | 記録されたスレッドの一覧 |

@@ -257,3 +257,56 @@ export function placementForDrop(
 		? null
 		: next;
 }
+
+const floorSnap = (minutes: number) =>
+	Math.floor(minutes / SNAP_MINUTES) * SNAP_MINUTES;
+const ceilSnap = (minutes: number) =>
+	Math.ceil(minutes / SNAP_MINUTES) * SNAP_MINUTES;
+const clampDay = (minutes: number) =>
+	Math.min(Math.max(minutes, 0), DAY_MINUTES);
+
+/** The minute `offset` pixels below the top of the day, unsnapped. */
+export function offsetMinutes(offset: number, hourHeight: number): number {
+	return clampDay((offset / hourHeight) * 60);
+}
+
+/**
+ * The time a drag over the empty grid selects, from where it started to where
+ * the pointer is now, in either direction: whole quarter hours that cover
+ * both, at least one.
+ */
+export function selectionSpan(
+	anchor: number,
+	current: number
+): { end: number; start: number } {
+	const from = Math.min(floorSnap(anchor), DAY_MINUTES - SNAP_MINUTES);
+	if (current >= from) {
+		return {
+			end: clampDay(Math.max(ceilSnap(current), from + SNAP_MINUTES)),
+			start: from,
+		};
+	}
+	return { end: from + SNAP_MINUTES, start: clampDay(floorSnap(current)) };
+}
+
+/**
+ * A block with one edge dragged to `minutes`, snapped to a quarter hour and
+ * kept at least a quarter hour long and inside the day.
+ */
+export function resizedSpan(
+	span: { end: number; start: number },
+	edge: "end" | "start",
+	minutes: number
+): { end: number; start: number } {
+	const snapped = Math.round(minutes / SNAP_MINUTES) * SNAP_MINUTES;
+	if (edge === "end") {
+		return {
+			end: Math.min(Math.max(snapped, span.start + SNAP_MINUTES), DAY_MINUTES),
+			start: span.start,
+		};
+	}
+	return {
+		end: span.end,
+		start: Math.max(Math.min(snapped, span.end - SNAP_MINUTES), 0),
+	};
+}

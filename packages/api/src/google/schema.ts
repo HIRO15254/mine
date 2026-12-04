@@ -1,6 +1,7 @@
 import { z } from "zod";
 
 import { dayKey } from "../tasks/schema";
+import { EVENT_COLOR_IDS } from "./colors";
 
 /**
  * The shapes and limits of an event's fields, for every surface that writes
@@ -62,3 +63,29 @@ export const eventTiming = z
 
 export const calendarId = z.string().min(1).max(1024);
 export const eventId = z.string().min(1).max(1024);
+
+/** Google's own event colors, "1" to "11"; null goes back to the calendar's. */
+export const eventColorId = z.enum(EVENT_COLOR_IDS);
+
+/** How a new event repeats, as Google Calendar's editor offers it. */
+export const EVENT_REPEATS = [
+	"daily",
+	"weekdays",
+	"weekly",
+	"monthly",
+	"yearly",
+] as const;
+export const eventRepeat = z.enum(EVENT_REPEATS);
+export type EventRepeat = (typeof EVENT_REPEATS)[number];
+
+/** The RRULE Google stores for a repeat; it takes the day from the start. */
+export function repeatRule(repeat: EventRepeat): string[] {
+	const rules: Record<EventRepeat, string> = {
+		daily: "RRULE:FREQ=DAILY",
+		monthly: "RRULE:FREQ=MONTHLY",
+		weekdays: "RRULE:FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR",
+		weekly: "RRULE:FREQ=WEEKLY",
+		yearly: "RRULE:FREQ=YEARLY",
+	};
+	return [rules[repeat]];
+}
