@@ -9,6 +9,8 @@ import { addDays, dayKey, formatDayLabel, parseDayKey } from "./calendar-time";
 type Outputs = RouterOutputs;
 export type TaskInput = RouterInputs["task"]["create"];
 export type Task = Outputs["task"]["list"][number];
+/** One completed occurrence: a one-off task, or one round of a recurring one. */
+export type Completion = Outputs["task"]["completions"]["items"][number];
 export type Project = Outputs["project"]["list"][number];
 export type Label = Outputs["label"]["list"][number];
 export type ProjectColor = Project["color"];
@@ -424,4 +426,30 @@ export function groupTasks(
 			}));
 	}
 	return tasks.length ? [{ key: view, tasks, title: "" }] : [];
+}
+
+export interface CompletionGroup {
+	items: Completion[];
+	key: string;
+	title: string;
+}
+
+/**
+ * Completions by the local day they were made, keeping the server's newest
+ * first order: "今日", "昨日", then dates.
+ */
+export function groupCompletions(
+	items: Completion[],
+	today: string
+): CompletionGroup[] {
+	const groups = new Map<string, Completion[]>();
+	for (const item of items) {
+		const day = dayKey(new Date(item.completedAt));
+		groups.set(day, [...(groups.get(day) ?? []), item]);
+	}
+	return [...groups.entries()].map(([day, list]) => ({
+		items: list,
+		key: day,
+		title: formatDay(day, today),
+	}));
 }

@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import {
+	makeCompletion,
 	makeLabel,
 	makeProject,
 	makeTask,
@@ -10,6 +11,7 @@ import {
 	flattenProjects,
 	formatDay,
 	formatRecurrence,
+	groupCompletions,
 	groupTasks,
 	parseQuickAdd,
 	projectPath,
@@ -292,5 +294,32 @@ describe("groupTasks", () => {
 	it("keeps the inbox as one untitled list", () => {
 		expect(groupTasks([], "inbox", context)).toEqual([]);
 		expect(groupTasks([makeTask()], "inbox", context)[0]?.title).toBe("");
+	});
+});
+
+describe("groupCompletions", () => {
+	it("groups by the local day of completion, newest first", () => {
+		const groups = groupCompletions(
+			[
+				// 2026-11-05 08:00 in Tokyo.
+				makeCompletion({ completedAt: "2026-11-04T23:00:00.000Z", id: "a" }),
+				// 2026-11-04 23:30 in Tokyo, the day before.
+				makeCompletion({ completedAt: "2026-11-04T14:30:00.000Z", id: "b" }),
+				makeCompletion({ completedAt: "2026-11-04T01:00:00.000Z", id: "c" }),
+				makeCompletion({ completedAt: "2026-10-30T01:00:00.000Z", id: "d" }),
+			],
+			TODAY
+		);
+		expect(
+			groups.map((group) => [
+				group.title,
+				group.items.map((item) => item.id).join(""),
+			])
+		).toEqual([
+			["今日", "a"],
+			["昨日", "bc"],
+			[formatDay("2026-10-30", TODAY), "d"],
+		]);
+		expect(groupCompletions([], TODAY)).toEqual([]);
 	});
 });

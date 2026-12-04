@@ -92,6 +92,21 @@ describe("optimistic task lists", () => {
 		expect(list("open")).toEqual(["milk"]);
 	});
 
+	it("keeps an edited completed task out of the open lists", () => {
+		const { list, queryClient } = setup();
+		placeTask(
+			queryClient,
+			makeTask({
+				completedAt: "2026-11-09T01:00:00.000Z",
+				id: "done",
+				scheduledDate: TODAY,
+			})
+		);
+
+		expect(list("today")).toEqual(["milk"]);
+		expect(list("open")).toEqual(["report", "milk"]);
+	});
+
 	it("puts the lists back from a snapshot", async () => {
 		const { list, queryClient } = setup();
 		const snapshot = await snapshotTaskLists(queryClient);

@@ -12,6 +12,7 @@ MCP の URL: `https://api.mine.hiro15254.com/mcp`
 | `add_task` | タスクを追加（プロジェクト、ラベル、優先度、最速実行可能日・予定日・締め切り、繰り返し） |
 | `update_task` | タスクを変更 |
 | `complete_task` | タスクを完了（繰り返しは次の回へ） |
+| `list_completed_tasks` | 完了したタスクを見る（期間の指定がなければ直近 7 日、繰り返しは回ごと、プロジェクトや文字で絞り込み） |
 | `delete_task` | タスクを削除 |
 | `list_projects` | プロジェクトとラベルの一覧 |
 | `get_timer` / `start_timer` / `stop_timer` | タイマー（「30 分前から」のように始めた時刻をさかのぼる、「18 時に止めたことにして」のように過去の時刻で止めることもできます） |

@@ -190,6 +190,27 @@ describe("MCP tools", () => {
 		const done = await call("complete_task", { id });
 		expect(done.data.text).toContain("完了しました");
 		expect((await call("list_tasks", { view: "open" })).data.count).toBe(1);
+
+		const completed = await call("list_completed_tasks");
+		expect(completed.data).toEqual({
+			count: 1,
+			from: "2026-10-31",
+			tasks: [
+				{
+					completedAt: "2026-11-06 10:00",
+					id,
+					scheduledDate: "2026-11-07",
+					title: "論文を読む",
+				},
+			],
+			to: "2026-11-06",
+		});
+		expect(
+			(await call("list_completed_tasks", { project: "生活" })).data.count
+		).toBe(0);
+		expect(
+			(await call("list_completed_tasks", { from: "2026-11-07" })).isError
+		).toBe(true);
 	});
 
 	it("explains unknown projects, labels and invalid input", async () => {

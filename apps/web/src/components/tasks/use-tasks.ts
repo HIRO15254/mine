@@ -1,11 +1,13 @@
 import {
+	type InfiniteData,
+	useInfiniteQuery,
 	useMutation,
 	useMutationState,
 	useQuery,
 	useQueryClient,
 } from "@tanstack/react-query";
 import { toast } from "sonner";
-import type { Task } from "@/lib/tasks";
+import type { Completion, Task } from "@/lib/tasks";
 import { todayKey } from "@/lib/tasks";
 import { trpc } from "@/lib/trpc";
 
@@ -197,4 +199,66 @@ export function useCompletingIds(): Set<string> {
 
 export function completeInput(id: string) {
 	return { id, today: todayKey() };
+}
+
+/** How many completions a page of the 完了 list loads. */
+const COMPLETIONS_PAGE = 50;
+
+/** Completed tasks, newest first, a page at a time. */
+export function useCompletions() {
+	return useInfiniteQuery(
+		trpc.task.completions.infiniteQueryOptions(
+			{ limit: COMPLETIONS_PAGE },
+			{ getNextPageParam: (page) => page.nextCursor }
+		)
+	);
+}
+
+type CompletionPages = InfiniteData<{
+	items: Completion[];
+	nextCursor: unknown;
+}>;
+
+/**
+ * Puts a completed task back: the row leaves the 完了 list at once, and comes
+ * back if the server refuses.
+ */
+export function useUncompleteTask() {
+	const queryClient = useQueryClient();
+	const invalidate = useInvalidateTasks();
+	const queryKey = trpc.task.completions.pathKey();
+	return useMutation(
+		trpc.task.uncomplete.mutationOptions({
+			onMutate: async ({ id }) => {
+				await queryClient.cancelQueries({ queryKey });
+				const snapshot = queryClient.getQueriesData<CompletionPages>({
+					queryKey,
+				});
+				queryClient.setQueriesData<CompletionPages>({ queryKey }, (data) =>
+					data
+						? {
+								...data,
+								pages: data.pages.map((page) => ({
+									...page,
+									items: page.items.filter(
+										(item) => !(item.task.id === id && item.undoable)
+									),
+								})),
+							}
+						: data
+				);
+				return { snapshot };
+			},
+			onError: (_error, _input, context) => {
+				for (const [key, data] of context?.snapshot ?? []) {
+					queryClient.setQueryData(key, data);
+				}
+				toast.error("未完了に戻せませんでした");
+			},
+			onSettled: invalidate,
+			onSuccess: (task) => {
+				toast.success("未完了に戻しました", { description: task.title });
+			},
+		})
+	);
 }

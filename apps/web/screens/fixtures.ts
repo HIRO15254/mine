@@ -406,6 +406,80 @@ function taskList(input: unknown): Task[] {
 		.map((item) => ({ ...item, createdAt: item.createdAt.toISOString() }));
 }
 
+type Completion = Outputs["task"]["completions"]["items"][number];
+
+const completion = (
+	id: string,
+	local: string,
+	fields: Partial<Omit<Completion, "task">> & { task: Task }
+): Completion => ({
+	completedAt: new Date(at(local)).toISOString(),
+	deadline: null,
+	id,
+	scheduledDate: null,
+	startDate: null,
+	undoable: true,
+	...fields,
+});
+
+const SHEETS = {
+	basis: "schedule",
+	interval: 1,
+	unit: "week",
+	weekdays: [2],
+} as const satisfies Task["recurrence"];
+
+/** The 完了 tab: newest first, with an earlier round of a recurring task. */
+export const completions: Completion[] = [
+	completion("c-1", "2026-11-10T11:05:00", {
+		scheduledDate: "2026-11-10",
+		task: task({
+			completedAt: new Date(at("2026-11-10T11:05:00")).toISOString(),
+			id: "t-done-1",
+			priority: 2,
+			projectId: "p-lab",
+			title: "実験ノートを清書する",
+		}),
+	}),
+	completion("c-2", "2026-11-10T08:10:00", {
+		scheduledDate: "2026-11-10",
+		task: task({
+			id: "t-done-4",
+			projectId: "p-life",
+			recurrence: SHEETS,
+			scheduledDate: "2026-11-17",
+			title: "シーツを洗う",
+		}),
+	}),
+	completion("c-3", "2026-11-09T21:40:00", {
+		task: task({
+			completedAt: new Date(at("2026-11-09T21:40:00")).toISOString(),
+			id: "t-done-2",
+			title: "図書館に本を返す",
+		}),
+	}),
+	completion("c-4", "2026-11-07T16:30:00", {
+		deadline: "2026-11-07",
+		task: task({
+			completedAt: new Date(at("2026-11-07T16:30:00")).toISOString(),
+			id: "t-done-3",
+			projectId: "p-work",
+			title: "請求書を送る",
+		}),
+	}),
+	completion("c-5", "2026-11-03T08:05:00", {
+		scheduledDate: "2026-11-03",
+		task: task({
+			id: "t-done-4",
+			projectId: "p-life",
+			recurrence: SHEETS,
+			scheduledDate: "2026-11-17",
+			title: "シーツを洗う",
+		}),
+		undoable: false,
+	}),
+];
+
 /** What each tRPC query returns. Mutations are answered with null. */
 export const queries: Record<string, (input: unknown) => unknown> = {
 	"calendar.calendars": () => calendars,
@@ -429,6 +503,7 @@ export const queries: Record<string, (input: unknown) => unknown> = {
 	"oauth.connections": () => connections,
 	"project.list": () => projects,
 	"rate.list": () => rates,
+	"task.completions": () => ({ items: completions, nextCursor: null }),
 	"task.list": taskList,
 	"thread.list": () => threads,
 	"time.current": () => entries.find((item) => item.endedAt === null) ?? null,

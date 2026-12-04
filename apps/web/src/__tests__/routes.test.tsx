@@ -245,6 +245,27 @@ describe("routes", () => {
 			);
 		});
 
+		it("shows completed tasks in the 完了 view", async () => {
+			const done = await api.caller.task.create({ title: "提出した" });
+			await api.caller.task.complete({ id: done.id, today: "2026-11-10" });
+			await api.caller.task.create({ title: "まだやる" });
+
+			const { router } = open("/tasks");
+			await userEvent.click(await screen.findByRole("radio", { name: "完了" }));
+
+			expect(await screen.findByText("提出した")).toBeVisible();
+			expect(router.state.location.search).toEqual({ view: "done" });
+			expect(screen.queryByText("まだやる")).not.toBeInTheDocument();
+			// Quick add is for open tasks only.
+			expect(
+				screen.queryByRole("button", { name: "追加" })
+			).not.toBeInTheDocument();
+			// The server never saw "done" as a view of open tasks.
+			expect(api.calls("task.list")).not.toContainEqual(
+				expect.objectContaining({ view: "done" })
+			);
+		});
+
 		it("starts the quick-add box with shared text", async () => {
 			open(`/tasks?add=${encodeURIComponent("本を返す")}`);
 

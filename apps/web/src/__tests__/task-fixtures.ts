@@ -1,4 +1,4 @@
-import type { Label, Project, Task } from "../lib/tasks";
+import type { Completion, Label, Project, Task } from "../lib/tasks";
 
 export function makeTask(overrides: Partial<Task> = {}): Task {
 	return {
@@ -34,4 +34,19 @@ export function makeProject(overrides: Partial<Project> = {}): Project {
 
 export function makeLabel(overrides: Partial<Label> = {}): Label {
 	return { id: "label-1", name: "next", sortOrder: 0, ...overrides };
+}
+
+export function makeCompletion(
+	overrides: Partial<Completion> = {}
+): Completion {
+	return {
+		completedAt: "2026-11-05T01:00:00.000Z",
+		deadline: null,
+		id: "completion-1",
+		scheduledDate: null,
+		startDate: null,
+		task: makeTask({ completedAt: "2026-11-05T01:00:00.000Z" }),
+		undoable: true,
+		...overrides,
+	};
 }

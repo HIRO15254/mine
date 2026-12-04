@@ -208,6 +208,63 @@ const listTasks = defineTool({
 	},
 });
 
+const listCompletedTasks = defineTool({
+	name: "list_completed_tasks",
+	title: "完了したタスクを見る",
+	description:
+		"Lists tasks completed in a date range (inclusive), newest first, at most 100. Defaults to the last 7 days. Each round of a recurring task is listed with the dates it had. Optional project (includes subprojects) and a text query.",
+	annotations: { readOnlyHint: true },
+	input: z.object({
+		from: day.optional(),
+		project: projectRef.optional(),
+		query: z.string().trim().min(1).optional(),
+		to: day.optional(),
+	}),
+	run: async (input, env) => {
+		const today = localDay(env.now, env.timeZone);
+		const from = input.from ?? addDays(input.to ?? today, -6);
+		const range = dayRange(from, input.to ?? today, env.timeZone);
+		const [completions, projects] = await Promise.all([
+			env.caller.task.completions({
+				limit: 200,
+				since: range.from,
+				until: range.to,
+			}),
+			env.caller.project.list(),
+		]);
+		const scope = input.project
+			? descendants(projects, resolveProject(projects, input.project).id)
+			: null;
+		const query = input.query?.toLowerCase();
+		const matches = completions.items.filter(
+			({ task }) =>
+				(!scope || (task.projectId !== null && scope.has(task.projectId))) &&
+				(!query ||
+					task.title.toLowerCase().includes(query) ||
+					task.note.toLowerCase().includes(query))
+		);
+		return {
+			count: matches.length,
+			from,
+			tasks: matches.slice(0, MAX_TASKS).map((item) =>
+				compact({
+					completedAt: formatLocalTime(
+						item.completedAt.getTime(),
+						env.timeZone
+					),
+					deadline: item.deadline,
+					id: item.task.id,
+					project: projectPath(projects, item.task.projectId),
+					recurring: item.task.recurrence ? true : undefined,
+					scheduledDate: item.scheduledDate,
+					title: item.task.title,
+				})
+			),
+			to: input.to ?? today,
+		};
+	},
+});
+
 const addTask = defineTool({
 	name: "add_task",
 	title: "タスクを追加",
@@ -753,6 +810,7 @@ const listThreads = defineTool({
 
 export const TOOLS: Tool[] = [
 	listTasks,
+	listCompletedTasks,
 	addTask,
 	updateTask,
 	completeTask,

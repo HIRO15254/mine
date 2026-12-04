@@ -1,6 +1,17 @@
 import { label, task, taskCompletion, taskLabel } from "@mine/db/schema/tasks";
 import { TRPCError } from "@trpc/server";
-import { and, desc, eq, inArray, isNotNull, isNull, sql } from "drizzle-orm";
+import {
+	and,
+	desc,
+	eq,
+	gte,
+	inArray,
+	isNotNull,
+	isNull,
+	lt,
+	or,
+	sql,
+} from "drizzle-orm";
 import { z } from "zod";
 
 import type { Context } from "../context";
@@ -95,6 +106,31 @@ function attachLabels(ctx: Db, taskId: string, labelIds: string[]) {
 		.values(labelIds.map((labelId) => ({ labelId, taskId })));
 }
 
+/** The order that makes a task's latest completion come first. */
+const LATEST_FIRST = [
+	desc(taskCompletion.completedAt),
+	desc(taskCompletion.id),
+] as const;
+
+/** The id of each task's latest completion: the one `uncomplete` would undo. */
+async function latestCompletions(ctx: Db, taskIds: string[]) {
+	const latest = new Map<string, string>();
+	if (taskIds.length === 0) {
+		return latest;
+	}
+	const rows = await ctx.db
+		.select({ id: taskCompletion.id, taskId: taskCompletion.taskId })
+		.from(taskCompletion)
+		.where(inArray(taskCompletion.taskId, taskIds))
+		.orderBy(...LATEST_FIRST);
+	for (const row of rows) {
+		if (!latest.has(row.taskId)) {
+			latest.set(row.taskId, row.id);
+		}
+	}
+	return latest;
+}
+
 export const taskRouter = router({
 	list: protectedProcedure
 		.input(
@@ -137,6 +173,81 @@ export const taskRouter = router({
 				labelsByTask(ctx, userId),
 			]);
 			return rows.map((row) => toTask(row, labels.get(row.id) ?? []));
+		}),
+
+	/**
+	 * Completed occurrences, newest first: one row per completion, so each
+	 * round of a recurring task is listed with the dates it had. `undoable`
+	 * marks the row `uncomplete` would undo, the task's latest completion.
+	 */
+	completions: protectedProcedure
+		.input(
+			z.object({
+				cursor: z
+					.object({ completedAt: z.number().int(), id: z.string().min(1) })
+					.nullish(),
+				limit: z.number().int().min(1).max(200).default(50),
+				/** Epoch ms: only completions at or after this instant. */
+				since: z.number().int().optional(),
+				/** Epoch ms: only completions before this instant. */
+				until: z.number().int().optional(),
+			})
+		)
+		.query(async ({ ctx, input }) => {
+			const userId = ctx.session.user.id;
+			const conditions = [eq(task.userId, userId)];
+			if (input.cursor) {
+				const at = new Date(input.cursor.completedAt);
+				const after = or(
+					lt(taskCompletion.completedAt, at),
+					and(
+						eq(taskCompletion.completedAt, at),
+						lt(taskCompletion.id, input.cursor.id)
+					)
+				);
+				if (after) {
+					conditions.push(after);
+				}
+			}
+			if (input.since !== undefined) {
+				conditions.push(gte(taskCompletion.completedAt, new Date(input.since)));
+			}
+			if (input.until !== undefined) {
+				conditions.push(lt(taskCompletion.completedAt, new Date(input.until)));
+			}
+			const rows = await ctx.db
+				.select({ completion: taskCompletion, task })
+				.from(taskCompletion)
+				.innerJoin(task, eq(task.id, taskCompletion.taskId))
+				.where(and(...conditions))
+				.orderBy(desc(taskCompletion.completedAt), desc(taskCompletion.id))
+				.limit(input.limit + 1);
+			const page = rows.slice(0, input.limit);
+			const taskIds = [...new Set(page.map((row) => row.task.id))];
+			const [labels, latest] = await Promise.all([
+				labelsByTask(ctx, userId),
+				latestCompletions(ctx, taskIds),
+			]);
+			const items = page.map(({ completion, task: row }) => ({
+				completedAt: completion.completedAt,
+				deadline: completion.deadline,
+				id: completion.id,
+				scheduledDate: completion.scheduledDate,
+				startDate: completion.startDate,
+				task: toTask(row, labels.get(row.id) ?? []),
+				undoable: latest.get(row.id) === completion.id,
+			}));
+			const last = page.at(-1);
+			return {
+				items,
+				nextCursor:
+					rows.length > input.limit && last
+						? {
+								completedAt: last.completion.completedAt.getTime(),
+								id: last.completion.id,
+							}
+						: null,
+			};
 		}),
 
 	create: protectedProcedure
@@ -229,7 +340,7 @@ export const taskRouter = router({
 			if (row.completedAt) {
 				return { recurring: false, task: await loadTask(ctx, userId, row.id) };
 			}
-			const now = new Date();
+			const now = new Date(ctx.now());
 			const parsed = parseRecurrence(row.recurrence);
 			const rule = parsed && pinDayOfMonth(parsed, anchorDay(row, input.today));
 			// Both writes apply only while the task is as it was read, so a
@@ -285,7 +396,7 @@ export const taskRouter = router({
 				.select()
 				.from(taskCompletion)
 				.where(eq(taskCompletion.taskId, row.id))
-				.orderBy(desc(taskCompletion.completedAt))
+				.orderBy(...LATEST_FIRST)
 				.limit(1);
 			if (!last) {
 				return loadTask(ctx, userId, row.id);

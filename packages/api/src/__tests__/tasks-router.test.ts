@@ -301,6 +301,86 @@ describe("task router", () => {
 		expect(count()).toBe(0);
 	});
 
+	it("lists completions newest first, each round of a recurring task", async () => {
+		const app = await createTestApp({ now: Date.UTC(2026, 10, 5, 1) });
+		const me = app.caller;
+		const other = await app.callerFor(OTHER_USER);
+		const weekly = await me.task.create({
+			recurrence: { basis: "schedule", interval: 1, unit: "week" },
+			scheduledDate: today,
+			title: "週報",
+		});
+		const once = await me.task.create({ deadline: today, title: "提出" });
+		await other.task.complete({
+			id: (await other.task.create({ title: "他人" })).id,
+			today,
+		});
+
+		await me.task.complete({ id: weekly.id, today });
+		app.clock.now += 60_000;
+		await me.task.complete({ id: once.id, today });
+		app.clock.now += 60_000;
+		await me.task.complete({ id: weekly.id, today: "2026-11-12" });
+
+		const all = await me.task.completions({});
+		expect(
+			all.items.map((item) => [
+				item.task.title,
+				item.scheduledDate,
+				item.undoable,
+			])
+		).toEqual([
+			["週報", "2026-11-12", true],
+			["提出", null, true],
+			["週報", today, false],
+		]);
+		expect(all.items[1]).toMatchObject({ deadline: today });
+		expect(all.items[0]?.completedAt).toEqual(
+			new Date(Date.UTC(2026, 10, 5, 1, 2))
+		);
+		expect(all.nextCursor).toBeNull();
+
+		const first = await me.task.completions({ limit: 2 });
+		expect(first.items).toHaveLength(2);
+		const rest = await me.task.completions({
+			cursor: first.nextCursor,
+			limit: 2,
+		});
+		expect(rest.items.map((item) => item.scheduledDate)).toEqual([today]);
+		expect(rest.nextCursor).toBeNull();
+
+		const window = await me.task.completions({
+			since: Date.UTC(2026, 10, 5, 1, 1),
+			until: Date.UTC(2026, 10, 5, 1, 2),
+		});
+		expect(window.items.map((item) => item.task.title)).toEqual(["提出"]);
+
+		// Undoing the latest round makes the one before it the latest.
+		await me.task.uncomplete({ id: weekly.id });
+		expect(
+			(await me.task.completions({})).items.map((item) => item.undoable)
+		).toEqual([true, true]);
+	});
+
+	it("pages completions made in the same second without losing one", async () => {
+		const app = await createTestApp({ now: Date.UTC(2026, 10, 5, 1) });
+		const me = app.caller;
+		for (const title of ["a", "b", "c"]) {
+			await me.task.complete({
+				id: (await me.task.create({ title })).id,
+				today,
+			});
+		}
+		const seen: string[] = [];
+		let cursor: { completedAt: number; id: string } | null = null;
+		do {
+			const page = await me.task.completions({ cursor, limit: 1 });
+			seen.push(...page.items.map((item) => item.task.title));
+			cursor = page.nextCursor;
+		} while (cursor);
+		expect(seen.sort()).toEqual(["a", "b", "c"]);
+	});
+
 	it("keeps a monthly task on its day after a short month", async () => {
 		const { me } = await setup();
 		const created = await me.task.create({

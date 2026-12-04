@@ -68,7 +68,9 @@ export function placeTask(queryClient: QueryClient, task: Task): void {
 			continue;
 		}
 		const others = tasks.filter((item) => item.id !== task.id);
-		const belongs = inView(asViewTask(task), input.view, input.today);
+		// A completed task (edited from the 完了 list) belongs to no open list.
+		const belongs =
+			!task.completedAt && inView(asViewTask(task), input.view, input.today);
 		if (!belongs && others.length === tasks.length) {
 			continue;
 		}

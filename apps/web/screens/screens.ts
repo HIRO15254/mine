@@ -33,6 +33,7 @@ export const SCREENS: Screen[] = [
 	{ name: "today", path: "/" },
 	{ name: "tasks", path: "/tasks?view=today" },
 	{ name: "tasks-upcoming", path: "/tasks?view=upcoming" },
+	{ name: "tasks-done", path: "/tasks?view=done" },
 	{
 		clip: true,
 		name: "task-editor",

@@ -45,6 +45,7 @@ const MINIMAL: Record<string, (seed: Seed) => Record<string, unknown>> = {
 	delete_task: ({ taskId }) => ({ id: taskId }),
 	delete_time_entry: ({ entryId }) => ({ id: entryId }),
 	get_timer: () => ({}),
+	list_completed_tasks: () => ({}),
 	list_events: () => ({ from: "2026-11-06" }),
 	list_projects: () => ({}),
 	list_tasks: () => ({}),
