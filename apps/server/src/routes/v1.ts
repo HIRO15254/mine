@@ -1,3 +1,4 @@
+import { locationInput } from "@mine/api/location/schema";
 import { projectChoices, statusOf } from "@mine/api/rest/v1";
 import type { Caller } from "@mine/api/routers/index";
 import {
@@ -67,3 +68,16 @@ v1Routes.post("/timer/stop", async (context) =>
 v1Routes.get("/projects", async (context) =>
 	context.json(await projectChoices(context.get("caller")))
 );
+
+/** One location fix from the phone (MacroDroid's HTTP request action). */
+v1Routes.post("/location", async (context) => {
+	const input = locationInput.safeParse(await readJson(context.req.raw));
+	if (!input.success) {
+		const fields = input.error.issues.map((issue) => issue.path.join("."));
+		return context.json(
+			{ error: `Invalid input: ${[...new Set(fields)].join(", ")}` },
+			400
+		);
+	}
+	return context.json(await context.get("caller").location.record(input.data));
+});

@@ -9,6 +9,7 @@ import {
 } from "./schema/auth";
 import { calendarPreference } from "./schema/calendar";
 import { claudeThread, claudeThreadRelations } from "./schema/claude";
+import { homeEvent, locationPoint, switchbotLink } from "./schema/life";
 import {
 	oauthClient,
 	oauthCode,
@@ -42,8 +43,10 @@ export const schema = {
 	calendarPreference,
 	claudeThread,
 	claudeThreadRelations,
+	homeEvent,
 	label,
 	labelRelations,
+	locationPoint,
 	oauthClient,
 	oauthCode,
 	oauthGrant,
@@ -54,6 +57,7 @@ export const schema = {
 	projectRelations,
 	session,
 	sessionRelations,
+	switchbotLink,
 	task,
 	taskCompletion,
 	taskCompletionRelations,

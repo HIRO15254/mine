@@ -41,16 +41,24 @@ const MINIMAL: Record<string, (seed: Seed) => Record<string, unknown>> = {
 		start: "2026-11-06T09:00:00+09:00",
 	}),
 	complete_task: ({ taskId }) => ({ id: taskId }),
+	control_home_device: () => ({ command: "turnOn", id: "D1" }),
 	delete_event: () => ({ calendarId: "primary", id: "e1" }),
 	delete_task: ({ taskId }) => ({ id: taskId }),
 	delete_time_entry: ({ entryId }) => ({ id: entryId }),
+	get_home_device: () => ({ id: "D1" }),
+	get_location: () => ({}),
 	get_timer: () => ({}),
 	list_completed_tasks: () => ({}),
 	list_events: () => ({ from: "2026-11-06" }),
+	list_home_devices: () => ({}),
+	list_home_events: () => ({ from: "2026-11-06" }),
+	list_home_scenes: () => ({}),
+	list_locations: () => ({ from: "2026-11-06" }),
 	list_projects: () => ({}),
 	list_tasks: () => ({}),
 	list_threads: () => ({}),
 	report_thread_status: () => ({ status: "working", title: "論文の要約" }),
+	run_home_scene: () => ({ id: "S1" }),
 	start_timer: () => ({}),
 	stop_timer: () => ({}),
 	time_report: () => ({ from: "2026-11-06" }),
@@ -61,13 +69,19 @@ const MINIMAL: Record<string, (seed: Seed) => Record<string, unknown>> = {
 
 /**
  * Tools that cannot succeed in a test, with the reason they give instead.
- * Google is not reachable here, and saying so by name is the contract.
+ * Google and SwitchBot are not reachable here, and saying so by name is the
+ * contract.
  */
 const REFUSES: Record<string, string> = {
 	add_event: "GOOGLE_CALENDAR_NOT_CONNECTED",
 	delete_event: "GOOGLE_CALENDAR_NOT_CONNECTED",
 	list_events: "GOOGLE_CALENDAR_NOT_CONNECTED",
 	update_event: "GOOGLE_CALENDAR_NOT_CONNECTED",
+	control_home_device: "SWITCHBOT_NOT_CONNECTED",
+	get_home_device: "SWITCHBOT_NOT_CONNECTED",
+	list_home_devices: "SWITCHBOT_NOT_CONNECTED",
+	list_home_scenes: "SWITCHBOT_NOT_CONNECTED",
+	run_home_scene: "SWITCHBOT_NOT_CONNECTED",
 };
 
 /** A reference to something that does not exist, for each tool that takes one. */

@@ -3,6 +3,7 @@ import { Hono } from "hono";
 import { cors } from "hono/cors";
 
 import type { AppEnv } from "./http";
+import { hookRoutes } from "./routes/hooks";
 import { mcpRoutes } from "./routes/mcp";
 import { oauthRoutes } from "./routes/oauth";
 import { trpcRoutes } from "./routes/trpc";
@@ -36,6 +37,7 @@ app.route("/v1", v1Routes);
 app.route("/", oauthRoutes);
 app.route("/", mcpRoutes);
 app.route("/", widgetRoutes);
+app.route("/", hookRoutes);
 
 app.get("/", (context) => context.text("OK"));
 

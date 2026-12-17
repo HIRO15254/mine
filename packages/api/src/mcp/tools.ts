@@ -17,9 +17,11 @@ import {
 	eventLocation,
 	eventTitle,
 } from "../google/schema";
+import { thin } from "../location/schema";
 import { resolveProject } from "../projects/resolve";
 import { descendants, projectPath, treeOrder } from "../projects/tree";
 import type { Caller } from "../routers/index";
+import type { LocationPoint } from "../routers/location";
 import { addDays } from "../tasks/dates";
 import {
 	dayKey,
@@ -886,6 +888,189 @@ const listThreads = defineTool({
 	},
 });
 
+const MAX_LOCATION_DAYS = 7;
+const MAX_TOOL_POINTS = 200;
+const MAX_HOME_EVENT_DAYS = 31;
+const coordinate = (value: number) => Math.round(value * 1e6) / 1e6;
+
+function describePoint(point: LocationPoint, env: ToolEnv) {
+	return compact({
+		accuracyM: point.accuracy === null ? null : Math.round(point.accuracy),
+		battery: point.battery,
+		lat: coordinate(point.latitude),
+		lng: coordinate(point.longitude),
+		speedKmh:
+			point.speedKmh === null ? null : Math.round(point.speedKmh * 10) / 10,
+		time: formatLocalTime(point.recordedAt, env.timeZone),
+	});
+}
+
+const getLocation = defineTool({
+	name: "get_location",
+	title: "今の位置",
+	description:
+		"Where the user's phone was at its latest report (sent by MacroDroid every few minutes): coordinates, accuracy in metres, how many minutes ago, battery, and a Google Maps link. Old points mean the phone stopped reporting, not that the user stayed there.",
+	annotations: { readOnlyHint: true },
+	input: z.object({}),
+	run: async (_input, env) => {
+		const point = await env.caller.location.latest();
+		if (!point) {
+			return { text: "位置はまだ届いていません" };
+		}
+		return {
+			...describePoint(point, env),
+			mapUrl: `https://www.google.com/maps/search/?api=1&query=${coordinate(point.latitude)},${coordinate(point.longitude)}`,
+			minutesAgo: Math.max(
+				0,
+				Math.round((env.now - point.recordedAt) / 60_000)
+			),
+		};
+	},
+});
+
+const listLocations = defineTool({
+	name: "list_locations",
+	title: "位置の履歴",
+	description:
+		"The phone's location history for a date range (inclusive, up to 7 days), oldest first. Long ranges are thinned evenly to 200 points; count says how many were recorded. Only the last 90 days are kept.",
+	annotations: { readOnlyHint: true },
+	input: z.object({ from: day, to: day.optional() }),
+	run: async (input, env) => {
+		const range = dayRange(input.from, input.to, env.timeZone);
+		if (range.to - range.from > MAX_LOCATION_DAYS * DAY) {
+			fail(`The range must be ${MAX_LOCATION_DAYS} days or less`);
+		}
+		const points = await env.caller.location.list(range);
+		return {
+			count: points.length,
+			points: thin(points, MAX_TOOL_POINTS).map((point) =>
+				describePoint(point, env)
+			),
+		};
+	},
+});
+
+const listHomeDevices = defineTool({
+	name: "list_home_devices",
+	title: "家の機器を見る",
+	description:
+		"Lists the user's SwitchBot devices and the infrared remotes their hubs learned (TV, air conditioner, lights…), with the id that get_home_device and control_home_device take. remote is true for an infrared remote, whose state cannot be read.",
+	annotations: { openWorldHint: true, readOnlyHint: true },
+	input: z.object({}),
+	run: async (_input, env) => ({
+		devices: (await env.caller.home.devices()).map((device) =>
+			compact({
+				id: device.id,
+				name: device.name,
+				remote: device.remote || null,
+				type: device.type,
+			})
+		),
+	}),
+});
+
+const getHomeDevice = defineTool({
+	name: "get_home_device",
+	title: "家の機器の状態",
+	description:
+		"The current state of one SwitchBot device as it reports it: power, temperature and humidity, battery, position, lock state and so on. Infrared remotes have no state.",
+	annotations: { openWorldHint: true, readOnlyHint: true },
+	input: z.object({ id: z.string().trim().min(1).describe("Device id") }),
+	run: async (input, env) => ({
+		status: await env.caller.home.status({ deviceId: input.id }),
+	}),
+});
+
+const controlHomeDevice = defineTool({
+	name: "control_home_device",
+	title: "家の機器を操作",
+	description:
+		'Sends a command to a SwitchBot device or infrared remote and logs it. Common commands: turnOn, turnOff, press (Bot), setPosition with "0,ff,50" (Curtain to 50%), lock and unlock (Lock), setAll with "26,2,1,on" (air conditioner: temperature, mode 1 auto 2 cool 3 dry 4 fan 5 heat, fan 1 auto 2 low 3 medium 4 high, power). A button the user taught a remote takes its name with commandType "customize". Confirm with the user before unlocking a door or anything they would not expect.',
+	annotations: { openWorldHint: true },
+	input: z.object({
+		command: z.string().trim().min(1).describe("SwitchBot command name"),
+		commandType: z.enum(["command", "customize"]).optional(),
+		id: z.string().trim().min(1).describe("Device id"),
+		parameter: z
+			.union([z.string(), z.number()])
+			.optional()
+			.describe('The command\'s parameter; "default" when it takes none'),
+	}),
+	run: async (input, env) => {
+		const { id, ...command } = input;
+		await env.caller.home.command({ ...command, deviceId: id });
+		return { text: `送りました: ${input.command}` };
+	},
+});
+
+const listHomeScenes = defineTool({
+	name: "list_home_scenes",
+	title: "シーンを見る",
+	description:
+		"Lists the manual scenes the user made in the SwitchBot app, with the id run_home_scene takes.",
+	annotations: { openWorldHint: true, readOnlyHint: true },
+	input: z.object({}),
+	run: async (_input, env) => ({ scenes: await env.caller.home.scenes() }),
+});
+
+const runHomeScene = defineTool({
+	name: "run_home_scene",
+	title: "シーンを実行",
+	description:
+		"Runs one of the user's SwitchBot manual scenes and logs it. Several devices may change at once, so say what the scene does when it is not obvious from its name.",
+	annotations: { openWorldHint: true },
+	input: z.object({ id: z.string().trim().min(1).describe("Scene id") }),
+	run: async (input, env) => {
+		await env.caller.home.runScene({ sceneId: input.id });
+		return { text: "実行しました" };
+	},
+});
+
+const listHomeEvents = defineTool({
+	name: "list_home_events",
+	title: "家の機器の記録",
+	description:
+		"What happened to the devices at home for a date range (inclusive, up to 31 days), newest first, at most 500: changes SwitchBot reported (kind state: opened, locked, motion, temperature…) and commands sent through Mine (kind command). Operations in the SwitchBot app on devices that do not report changes are not recorded. Only the last 90 days are kept.",
+	annotations: { readOnlyHint: true },
+	input: z.object({
+		deviceId: z.string().trim().min(1).optional(),
+		from: day,
+		to: day.optional(),
+	}),
+	run: async (input, env) => {
+		const range = dayRange(input.from, input.to, env.timeZone);
+		if (range.to - range.from > MAX_HOME_EVENT_DAYS * DAY) {
+			fail(`The range must be ${MAX_HOME_EVENT_DAYS} days or less`);
+		}
+		const events = await env.caller.home.events({
+			...range,
+			deviceId: input.deviceId,
+		});
+		// Names come from SwitchBot; the log is still useful without them.
+		const names = events.length
+			? await env.caller.home
+					.devices()
+					.then(
+						(devices) =>
+							new Map(devices.map((device) => [device.id, device.name]))
+					)
+					.catch(() => new Map<string, string>())
+			: new Map<string, string>();
+		return {
+			events: events.map((event) =>
+				compact({
+					detail: event.detail,
+					device: names.get(event.deviceId),
+					deviceId: event.deviceId,
+					deviceType: event.deviceType,
+					kind: event.kind,
+					time: formatLocalTime(event.occurredAt, env.timeZone),
+				})
+			),
+		};
+	},
+});
+
 export const TOOLS: Tool[] = [
 	listTasks,
 	listCompletedTasks,
@@ -907,4 +1092,12 @@ export const TOOLS: Tool[] = [
 	deleteEvent,
 	reportThread,
 	listThreads,
+	getLocation,
+	listLocations,
+	listHomeDevices,
+	getHomeDevice,
+	controlHomeDevice,
+	listHomeScenes,
+	runHomeScene,
+	listHomeEvents,
 ];

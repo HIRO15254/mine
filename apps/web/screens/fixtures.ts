@@ -379,6 +379,11 @@ export const widgetLink: Outputs["widget"]["link"] = {
 	prefix: "mine_wg_7Qc",
 };
 
+export const homeConnection: Outputs["home"]["connection"] = {
+	linked: true,
+	since: "2026-11-16T05:00:00.000Z",
+};
+
 export const connections: Outputs["oauth"]["connections"] = [
 	{
 		createdAt: "2026-11-06T05:00:00.000Z",
@@ -528,6 +533,7 @@ export const queries: Record<string, (input: unknown) => unknown> = {
 			}),
 		};
 	},
+	"home.connection": () => homeConnection,
 	"label.list": () => labels,
 	me: () => user,
 	"oauth.connections": () => connections,
