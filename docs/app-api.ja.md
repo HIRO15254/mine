@@ -1,6 +1,6 @@
 # 外部アプリ用 API
 
-スマホのショートカットアプリなどから、タイマーを操作するための小さな JSON API です。
+スマホのショートカットアプリなどから、タイマーを操作したり、位置を送ったりするための小さな JSON API です。
 
 ## トークン
 
@@ -24,6 +24,7 @@ Authorization: Bearer mine_xxxxxxxx…
 | POST | `/timer/start` | 計測を始める（計測中のものは止める） |
 | POST | `/timer/stop` | 計測を止める |
 | GET | `/projects` | プロジェクトの一覧 |
+| POST | `/location` | スマホの位置を 1 点送る |
 
 ### GET /timer
 
@@ -59,6 +60,39 @@ Authorization: Bearer mine_xxxxxxxx…
 ```
 
 計測していなかったときは `{ "stopped": false, "text": "計測していません" }` です。
+
+### POST /location
+
+本文（JSON）で位置を 1 点送ります。
+
+- `latitude`, `longitude`: 緯度・経度（必須）
+- `accuracy`: 精度（メートル）
+- `speedKmh`: 速さ（km/h）
+- `battery`: 電池残量（0〜100）
+- `recordedAt`: 測った時刻（エポックミリ秒）。省略すると受け取った時刻
+
+数は `"35.68"` のような文字列でも受け付け、空の文字列は省略と同じに扱います（MacroDroid のマジックテキストがそのまま入れられるように）。
+
+```json
+{ "recorded": true, "recordedAt": 1797484084360 }
+```
+
+同じ時刻の点をもう一度送ると `recorded` が `false` になり、最初の 1 点が残ります。位置は 90 日たつと消えます。
+
+## Android: MacroDroid で位置を送る
+
+[MacroDroid](https://play.google.com/store/apps/details?id=com.arlosoft.macrodroid) のマクロで、数分おきに位置を送ります。
+
+1. 設定の「APIトークン」で `MacroDroid` などの名前でトークンを発行します。
+2. Claude からもらったマクロのリンクを開いて MacroDroid に読み込みます。
+3. マクロの変数 `mine_token` に、発行したトークンを入れます（マクロの中にトークンは入っていません）。
+4. MacroDroid に位置情報の権限（「常に許可」）を与えます。
+
+マクロは5分おきに位置を取り直し、取れたときだけ `POST /v1/location` に次の本文を送ります。MacroDroid には位置を測った時刻のマジックテキストがないので `recordedAt` は送らず、受け取った時刻で記録します。
+
+```json
+{"latitude": "{last_loc_lat}", "longitude": "{last_loc_long}", "accuracy": "{last_loc_accuracy}", "speedKmh": "{last_loc_speed_kmh}", "battery": "{battery}"}
+```
 
 ## Android: HTTP Shortcuts での設定例
 

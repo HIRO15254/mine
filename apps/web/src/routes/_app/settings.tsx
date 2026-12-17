@@ -13,6 +13,8 @@ import {
 	CalendarError,
 	CalendarLoading,
 } from "@/components/calendar/calendar-status";
+import { GoogleHealthSettings } from "@/components/health/google-health-settings";
+import { SwitchBotSettings } from "@/components/home/switchbot-settings";
 import { ConnectedApps } from "@/components/oauth/connected-apps";
 import { LabelSettings } from "@/components/tasks/label-settings";
 import { ProjectSettings } from "@/components/tasks/project-settings";
@@ -98,6 +100,14 @@ function SettingsPage() {
 				<section className="flex flex-col gap-2">
 					<h2 className="m-0 font-semibold text-sm">Claude との接続</h2>
 					<ConnectedApps />
+				</section>
+				<section className="flex flex-col gap-2">
+					<h2 className="m-0 font-semibold text-sm">Google Health</h2>
+					<GoogleHealthSettings />
+				</section>
+				<section className="flex flex-col gap-2">
+					<h2 className="m-0 font-semibold text-sm">SwitchBot</h2>
+					<SwitchBotSettings />
 				</section>
 				<section className="flex flex-col gap-2">
 					<h2 className="m-0 font-semibold text-sm">ウィジェット</h2>

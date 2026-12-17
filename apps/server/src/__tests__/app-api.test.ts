@@ -114,6 +114,111 @@ describe("app API", () => {
 	});
 });
 
+describe("location from the phone", () => {
+	it("stores a point sent the way MacroDroid sends it", async () => {
+		const { call, sqlite } = await setup();
+
+		const sent = await call("/v1/location", {
+			body: JSON.stringify({
+				accuracy: "8.5",
+				battery: "71",
+				latitude: "35.681236",
+				longitude: "139.767125",
+				speedKmh: "",
+			}),
+			method: "POST",
+		});
+
+		expect(sent.status).toBe(200);
+		await expect(sent.json()).resolves.toMatchObject({ recorded: true });
+		expect(
+			sqlite
+				.prepare("select latitude, battery, speed_kmh from location_point")
+				.all()
+		).toEqual([{ battery: 71, latitude: 35.681_236, speed_kmh: null }]);
+	});
+
+	it("names the fields it could not read, and wants a token", async () => {
+		const { call, raw } = await setup();
+
+		const bad = await call("/v1/location", {
+			body: JSON.stringify({ latitude: "north", longitude: 200 }),
+			method: "POST",
+		});
+		expect(bad.status).toBe(400);
+		await expect(bad.json()).resolves.toEqual({
+			error: "Invalid input: latitude, longitude",
+		});
+		const anonymous = await raw("/v1/location", {
+			body: JSON.stringify({ latitude: 35, longitude: 139 }),
+			method: "POST",
+		});
+		expect(anonymous.status).toBe(401);
+	});
+});
+
+describe("SwitchBot webhook", () => {
+	const KEY = "mine_sb_test-key-000000000000000000000000000000";
+
+	async function hookSetup() {
+		const { bindings, sqlite } = await setup();
+		sqlite
+			.prepare(
+				"insert into switchbot_link (user_id, token, secret, webhook_key_hash) values (?, ?, ?, ?)"
+			)
+			.run("u1", "token", "secret", await hashToken(KEY));
+		const post = (path: string, body: string, allowed = "me@example.com") =>
+			app.request(path, { body, method: "POST" }, {
+				...bindings,
+				ALLOWED_EMAILS: allowed,
+			} as Bindings);
+		return { post, sqlite };
+	}
+
+	const report = JSON.stringify({
+		context: {
+			deviceMac: "C2:71:11:1E:C0:AB",
+			deviceType: "WoLock",
+			lockState: "LOCKED",
+		},
+		eventType: "changeReport",
+		eventVersion: "1",
+	});
+
+	it("stores a report for the owner of the address", async () => {
+		const { post, sqlite } = await hookSetup();
+
+		const response = await post(`/hooks/switchbot/${KEY}`, report);
+
+		expect(response.status).toBe(200);
+		await expect(response.json()).resolves.toEqual({ stored: true });
+		expect(
+			sqlite.prepare("select user_id, device_id, kind from home_event").all()
+		).toEqual([{ device_id: "C271111EC0AB", kind: "state", user_id: "u1" }]);
+
+		const odd = await post(`/hooks/switchbot/${KEY}`, '{"hello": 1}');
+		await expect(odd.json()).resolves.toEqual({ stored: false });
+		expect((await post(`/hooks/switchbot/${KEY}`, "{")).status).toBe(400);
+	});
+
+	it("answers an unknown address, or an account off the allowlist, with 404", async () => {
+		const { post, sqlite } = await hookSetup();
+
+		expect((await post("/hooks/switchbot/mine_sb_other", report)).status).toBe(
+			404
+		);
+		expect(
+			(await post(`/hooks/switchbot/${KEY}`, report, "someone@example.com"))
+				.status
+		).toBe(404);
+		expect(
+			sqlite.prepare("select count(*) as n from home_event").get()
+		).toEqual({
+			n: 0,
+		});
+	});
+});
+
 const CLAUDE = "https://claude.ai/api/mcp/auth_callback";
 
 describe("MCP over HTTP", () => {
