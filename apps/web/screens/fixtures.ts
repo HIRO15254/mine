@@ -384,6 +384,12 @@ export const homeConnection: Outputs["home"]["connection"] = {
 	since: "2026-11-16T05:00:00.000Z",
 };
 
+export const healthConnection: Outputs["health"]["connection"] = {
+	connected: true,
+	missing: [],
+	scopes: [],
+};
+
 export const connections: Outputs["oauth"]["connections"] = [
 	{
 		createdAt: "2026-11-06T05:00:00.000Z",
@@ -533,6 +539,7 @@ export const queries: Record<string, (input: unknown) => unknown> = {
 			}),
 		};
 	},
+	"health.connection": () => healthConnection,
 	"home.connection": () => homeConnection,
 	"label.list": () => labels,
 	me: () => user,

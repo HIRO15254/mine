@@ -2,6 +2,7 @@ import type { inferRouterInputs, inferRouterOutputs } from "@trpc/server";
 
 import { protectedProcedure, publicProcedure, router } from "../index";
 import { calendarRouter } from "./calendar";
+import { healthRouter } from "./health";
 import { homeRouter } from "./home";
 import { labelRouter } from "./label";
 import { locationRouter } from "./location";
@@ -18,6 +19,7 @@ export const appRouter = router({
 	healthCheck: publicProcedure.query(() => "OK" as const),
 	me: protectedProcedure.query(({ ctx }) => ctx.session.user),
 	calendar: calendarRouter,
+	health: healthRouter,
 	home: homeRouter,
 	label: labelRouter,
 	location: locationRouter,

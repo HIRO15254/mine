@@ -17,12 +17,13 @@ import {
 	eventLocation,
 	eventTitle,
 } from "../google/schema";
+import { MAX_HEALTH_DAYS, type SleepNight } from "../health/summary";
 import { thin } from "../location/schema";
 import { resolveProject } from "../projects/resolve";
 import { descendants, projectPath, treeOrder } from "../projects/tree";
 import type { Caller } from "../routers/index";
 import type { LocationPoint } from "../routers/location";
-import { addDays } from "../tasks/dates";
+import { addDays, diffDays } from "../tasks/dates";
 import {
 	dayKey,
 	MAX_TASK_LABELS,
@@ -1071,6 +1072,88 @@ const listHomeEvents = defineTool({
 	},
 });
 
+const MAX_HEART_RATE_POINTS = 120;
+
+function sleepText(sleep: SleepNight, timeZone: string) {
+	return compact({
+		deepMinutes: sleep.deepMinutes,
+		end: formatLocalTime(sleep.end, timeZone),
+		lightMinutes: sleep.lightMinutes,
+		minutesAsleep: sleep.minutesAsleep,
+		minutesAwake: sleep.minutesAwake,
+		remMinutes: sleep.remMinutes,
+		sessions: sleep.sessions,
+		start: formatLocalTime(sleep.start, timeZone),
+	});
+}
+
+const getHealthSummary = defineTool({
+	name: "get_health_summary",
+	title: "健康の記録",
+	description:
+		"The user's Fitbit data per day from Google Health, read live: steps, distanceKm, floors, caloriesKcal, activeZoneMinutes, heart rate (avg/min/max), restingHeartRate, hrvMs, spo2Percent and sleep (the sleep that ended that day: start, end, minutes asleep and awake, deep/light/rem minutes, sessions counts naps). Dates are inclusive, up to 14 days; both default to today. Null means Google Health has nothing for that day yet (the watch syncs through the phone). unavailable lists kinds Google Health refused.",
+	annotations: { readOnlyHint: true },
+	input: z.object({ from: day.optional(), to: day.optional() }),
+	run: async (input, env) => {
+		const today = localDay(env.now, env.timeZone);
+		const to = input.to ?? input.from ?? today;
+		const from = input.from ?? to;
+		if (to < from || diffDays(from, to) >= MAX_HEALTH_DAYS) {
+			fail(`The range must be ${MAX_HEALTH_DAYS} days or less`);
+		}
+		const result = await env.caller.health.days({ from, to });
+		return compact({
+			days: result.days.map((entry) =>
+				compact({
+					...entry,
+					sleep: entry.sleep ? sleepText(entry.sleep, env.timeZone) : null,
+				})
+			),
+			unavailable: result.unavailable.length > 0 ? result.unavailable : null,
+		});
+	},
+});
+
+const listHeartRate = defineTool({
+	name: "list_heart_rate",
+	title: "心拍の推移",
+	description:
+		"Heart-rate samples from Google Health for the last few hours (1 to 24, default 1), oldest first: min, max and average, the latest sample with how many minutes ago it was taken, and up to 120 evenly thinned samples. Data arrives when the watch syncs through the phone, so the latest sample can be some minutes old.",
+	annotations: { readOnlyHint: true },
+	input: z.object({ hours: z.number().int().min(1).max(24).default(1) }),
+	run: async (input, env) => {
+		const to = env.now;
+		const from = to - input.hours * 3_600_000;
+		const { complete, samples } = await env.caller.health.heartRate({
+			from,
+			to,
+		});
+		const last = samples.at(-1);
+		if (!last) {
+			return { text: "この時間の心拍はまだ届いていません" };
+		}
+		const bpms = samples.map((sample) => sample.bpm);
+		return compact({
+			average: Math.round(
+				bpms.reduce((sum, bpm) => sum + bpm, 0) / bpms.length
+			),
+			count: samples.length,
+			latest: {
+				bpm: last.bpm,
+				minutesAgo: Math.max(0, Math.round((env.now - last.at) / 60_000)),
+				time: formatLocalTime(last.at, env.timeZone),
+			},
+			max: Math.max(...bpms),
+			min: Math.min(...bpms),
+			partial: complete ? null : true,
+			samples: thin(samples, MAX_HEART_RATE_POINTS).map((sample) => ({
+				bpm: sample.bpm,
+				time: formatLocalTime(sample.at, env.timeZone),
+			})),
+		});
+	},
+});
+
 export const TOOLS: Tool[] = [
 	listTasks,
 	listCompletedTasks,
@@ -1100,4 +1183,6 @@ export const TOOLS: Tool[] = [
 	listHomeScenes,
 	runHomeScene,
 	listHomeEvents,
+	getHealthSummary,
+	listHeartRate,
 ];
